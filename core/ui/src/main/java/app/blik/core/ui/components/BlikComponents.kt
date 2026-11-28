@@ -453,6 +453,7 @@ fun QrCodeCard(
 fun BCardView(
     nickname: String,
     bId: String,
+    status: String = "",
     modifier: Modifier = Modifier,
 ) {
     val deepLink = "https://blik.app/u/$bId"
@@ -531,6 +532,18 @@ fun BCardView(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (status.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = status,
+                        color = Color.White.copy(alpha = 0.92f),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(BlikRadius.pill))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    )
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = bId,

@@ -335,6 +335,7 @@ fun CallScreen(
             Surface(
                 shape = RoundedCornerShape(BlikRadius.pill),
                 color = Color.Black.copy(alpha = 0.45f),
+                contentColor = Color.White,
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -401,6 +402,7 @@ fun CallScreen(
                     .padding(16.dp),
                 shape = RoundedCornerShape(BlikRadius.xl),
                 color = Color(0xFF0E1414).copy(alpha = 0.88f),
+                contentColor = Color.White,
             ) {
                 Row(
                     modifier = Modifier
@@ -542,7 +544,11 @@ private fun LocalCameraPreview(
     }
 
     AndroidView(
-        factory = { ctx -> PreviewView(ctx) },
+        factory = { ctx ->
+            PreviewView(ctx).apply {
+                scaleType = PreviewView.ScaleType.FILL_CENTER
+            }
+        },
         update = { previewView ->
             val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
             cameraProviderFuture.addListener({
@@ -551,7 +557,12 @@ private fun LocalCameraPreview(
                     val preview = Preview.Builder().build().also {
                         it.surfaceProvider = previewView.surfaceProvider
                     }
-                    val selector = if (useFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                    val preferred = if (useFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                    val selector = when {
+                        runCatching { provider.hasCamera(preferred) }.getOrDefault(false) -> preferred
+                        runCatching { provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrDefault(false) -> CameraSelector.DEFAULT_BACK_CAMERA
+                        else -> CameraSelector.DEFAULT_FRONT_CAMERA
+                    }
                     provider.unbindAll()
                     provider.bindToLifecycle(lifecycleOwner, selector, preview)
                 }

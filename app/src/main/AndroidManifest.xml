@@ -133,6 +133,11 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- Internal receiver for SMS OTP notification actions (Autofill / Copy) -->
+        <receiver
+            android:name="app.blik.core.data.SmsOtpBroadcastReceiver"
+            android:exported="false" />
+
         <!-- AppCompat per-app locale service for Android < 13 -->
         <service
             android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"

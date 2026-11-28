@@ -41,10 +41,12 @@ import androidx.compose.material.icons.automirrored.rounded.CallReceived
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
@@ -328,6 +330,7 @@ fun PeopleScreen(
     var subTab by remember { mutableStateOf(PeopleSubTab.CONTACTS) }
     var previewContact by remember { mutableStateOf<ContactEntity?>(null) }
     var showAddBidDialog by remember { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
 
     var hasContactsPermission by remember {
         mutableStateOf(
@@ -375,6 +378,7 @@ fun PeopleScreen(
                 Text(
                     text = stringResource(R.string.nav_people),
                     style = MaterialTheme.typography.displayLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
@@ -402,6 +406,16 @@ fun PeopleScreen(
                                 tint = BlikPalette.TurquoisePrimary,
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = { showQrScanner = true },
+                        modifier = Modifier.testTag("scan_qr_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = stringResource(R.string.people_scan_qr),
+                            tint = BlikPalette.TurquoisePrimary,
+                        )
                     }
                     IconButton(
                         onClick = { showAddBidDialog = true },
@@ -449,15 +463,37 @@ fun PeopleScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("people_search_input"),
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { viewModel.onQueryChanged("") }) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Clear search",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
                 placeholder = { Text(stringResource(R.string.people_search_hint)) },
                 singleLine = true,
                 shape = RoundedCornerShape(BlikRadius.pill),
                 colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     focusedBorderColor = BlikPalette.TurquoisePrimary,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                     focusedContainerColor = MaterialTheme.colorScheme.surface,
                     unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    cursorColor = BlikPalette.TurquoisePrimary,
                 ),
             )
         }
@@ -472,6 +508,7 @@ fun PeopleScreen(
                             .testTag("connect_contacts_card"),
                         shape = RoundedCornerShape(BlikRadius.lg),
                         color = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         border = BorderStroke(1.dp, BlikPalette.TurquoisePrimary.copy(alpha = 0.4f)),
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
@@ -485,6 +522,7 @@ fun PeopleScreen(
                                 Text(
                                     text = stringResource(R.string.people_sync_title),
                                     style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
                             Spacer(Modifier.height(6.dp))
@@ -537,6 +575,7 @@ fun PeopleScreen(
                         },
                     shape = RoundedCornerShape(BlikRadius.lg),
                     color = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -560,6 +599,7 @@ fun PeopleScreen(
                             Text(
                                 text = stringResource(R.string.people_invite_title),
                                 style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
                                 text = stringResource(R.string.people_invite_subtitle),
@@ -599,6 +639,7 @@ fun PeopleScreen(
                     Text(
                         text = stringResource(R.string.people_recent),
                         style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
                     )
                     Spacer(Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -620,6 +661,7 @@ fun PeopleScreen(
                                 Text(
                                     text = contact.nickname.substringBefore(" "),
                                     style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onBackground,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -635,6 +677,7 @@ fun PeopleScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(BlikRadius.lg),
                         color = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     ) {
                         Column(
                             modifier = Modifier.padding(24.dp),
@@ -692,6 +735,7 @@ fun PeopleScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(BlikRadius.lg),
                         color = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     ) {
                         Column(
                             modifier = Modifier.padding(24.dp),
@@ -779,7 +823,11 @@ fun PeopleScreen(
                     isVerified = selected.isOnBlik,
                 )
                 Spacer(Modifier.height(14.dp))
-                Text(selected.nickname, style = MaterialTheme.typography.titleLarge)
+                Text(
+                    selected.nickname,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 Spacer(Modifier.height(4.dp))
                 val subtitle = buildList {
                     if (selected.bID.isNotBlank()) add(selected.bID)
@@ -915,6 +963,21 @@ fun PeopleScreen(
             },
         )
     }
+
+    if (showQrScanner) {
+        QrScannerSheet(
+            onScannedBid = { scannedBid ->
+                showQrScanner = false
+                viewModel.addContactByBid(scannedBid, "") { created ->
+                    scope.launch {
+                        val chatId = viewModel.openChatWith(created)
+                        onOpenChat(chatId)
+                    }
+                }
+            },
+            onDismiss = { showQrScanner = false },
+        )
+    }
 }
 
 @Composable
@@ -933,6 +996,7 @@ private fun SubTabPill(
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(BlikRadius.pill),
         color = if (selected) BlikPalette.TurquoisePrimary else MaterialTheme.colorScheme.surface,
+        contentColor = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
     ) {
         Row(
             modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
@@ -972,6 +1036,7 @@ private fun ContactRowCard(
             .blikSpringClickable(onClick = onClick),
         shape = RoundedCornerShape(BlikRadius.md),
         color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Row(
             modifier = Modifier
@@ -991,6 +1056,7 @@ private fun ContactRowCard(
                 Text(
                     text = contact.nickname,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1072,6 +1138,7 @@ private fun CallHistoryRowCard(
             .blikSpringClickable(onClick = onOpenChat),
         shape = RoundedCornerShape(BlikRadius.md),
         color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Row(
             modifier = Modifier
@@ -1089,6 +1156,7 @@ private fun CallHistoryRowCard(
                 Text(
                     text = call.peerName,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1156,11 +1224,19 @@ private fun AddContactByBidDialog(
         title = { Text(stringResource(R.string.people_add_bid_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    focusedBorderColor = BlikPalette.TurquoisePrimary,
+                    focusedLabelColor = BlikPalette.TurquoisePrimary,
+                    cursorColor = BlikPalette.TurquoisePrimary,
+                )
                 OutlinedTextField(
                     value = handle,
                     onValueChange = { handle = it },
                     label = { Text("bID (e.g. bID_alex)") },
                     singleLine = true,
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth().testTag("add_bid_input"),
                 )
                 OutlinedTextField(
@@ -1168,6 +1244,7 @@ private fun AddContactByBidDialog(
                     onValueChange = { nickname = it },
                     label = { Text("Name (optional)") },
                     singleLine = true,
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -1207,6 +1284,7 @@ private fun NearbyBlikCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(BlikRadius.md),
         color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Row(
             modifier = Modifier
@@ -1232,7 +1310,11 @@ private fun NearbyBlikCard(
             }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("Nearby Blik", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
+                Text(
+                    "Nearby Blik",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 Text(
                     text = if (enabled) "Broadcasting encrypted bID via BLE" else "Opt-in BLE discovery (off by default)",
                     style = MaterialTheme.typography.bodySmall,

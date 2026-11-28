@@ -20,10 +20,10 @@ Use this checklist before cutting a new Blik release (`vX.Y.Z`):
    ```
 7. Wait for `.github/workflows/android-release.yml` to publish `blik-X.Y.Z-universal.apk`, `blik-X.Y.Z.aab`, and `SHA256SUMS.txt` to GitHub Releases.
 8. Download the published APK on a clean Android device and smoke test:
-   - Onboarding -> Phone (`+7`) -> OTP -> Profile + `bID_` -> Chats (`Blink Alerts`)
+   - Onboarding -> Phone (`+7`) -> OTP -> Profile + `bID_` -> Chats (`Blik Alerts`)
    - Text / Voice / Sticker / File messages & Blink reaction
    - Voice / Video call initiation
    - Theme, launcher icon, and language persistence across cold start
    - Panic Triple-Tap wipe -> returns to fresh onboarding
 9. Verify `sha256sum -c SHA256SUMS.txt` matches downloaded artifacts.
-10. Announce release in **Blink Alerts** and community channels.
+10. Announce release in **Blik Alerts** and community channels.

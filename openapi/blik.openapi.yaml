@@ -170,7 +170,7 @@ paths:
         '200': { description: Presigned URLs }
   /chats:
     get:
-      summary: List user chats including verified Blink Alerts channel
+      summary: List user chats including verified Blik Alerts channel
       responses:
         '200':
           description: Chats list

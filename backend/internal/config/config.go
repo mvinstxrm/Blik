@@ -20,6 +20,10 @@ type Config struct {
 	TwilioAccountSID      string
 	TwilioAuthToken       string
 	TwilioVerifyServiceID string
+	TwilioFromNumber      string
+	SMSGatewayURL         string
+	SMSGatewayAPIKey      string
+	SMSSenderID           string
 	LiveKitURL            string
 	LiveKitAPIKey         string
 	LiveKitAPISecret      string
@@ -42,6 +46,10 @@ func Load() Config {
 		TwilioAccountSID:      strings.TrimSpace(os.Getenv("TWILIO_ACCOUNT_SID")),
 		TwilioAuthToken:       strings.TrimSpace(os.Getenv("TWILIO_AUTH_TOKEN")),
 		TwilioVerifyServiceID: strings.TrimSpace(os.Getenv("TWILIO_VERIFY_SERVICE_SID")),
+		TwilioFromNumber:      strings.TrimSpace(os.Getenv("TWILIO_FROM_NUMBER")),
+		SMSGatewayURL:         strings.TrimSpace(os.Getenv("SMS_GATEWAY_URL")),
+		SMSGatewayAPIKey:      strings.TrimSpace(os.Getenv("SMS_GATEWAY_API_KEY")),
+		SMSSenderID:           envOr("SMS_SENDER_ID", "Blik ID"),
 		LiveKitURL:            envOr("LIVEKIT_URL", "wss://rtc.blik.app"),
 		LiveKitAPIKey:         envOr("LIVEKIT_API_KEY", "devkey"),
 		LiveKitAPISecret:      envOr("LIVEKIT_API_SECRET", "secret_livekit_dev_key_change_in_prod"),

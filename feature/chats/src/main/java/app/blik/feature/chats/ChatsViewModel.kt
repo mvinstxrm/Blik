@@ -28,10 +28,26 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
+import java.security.SecureRandom
 import java.util.UUID
+
+enum class ChatFilter {
+    ALL,
+    UNREAD,
+    CHANNELS,
+}
+
+data class ScheduledSend(
+    val id: String,
+    val chatId: String,
+    val text: String,
+    val executeAtMs: Long,
+)
 
 data class StickerPackUi(
     val id: String,
@@ -64,6 +80,9 @@ class ChatsViewModel(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    private val _chatFilter = MutableStateFlow(ChatFilter.ALL)
+    val chatFilter: StateFlow<ChatFilter> = _chatFilter.asStateFlow()
+
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
@@ -73,21 +92,35 @@ class ChatsViewModel(
     private val _gifResults = MutableStateFlow<List<GifResultDto>>(emptyList())
     val gifResults: StateFlow<List<GifResultDto>> = _gifResults.asStateFlow()
 
+    private val _scheduledSends = MutableStateFlow<List<ScheduledSend>>(emptyList())
+    val scheduledSends: StateFlow<List<ScheduledSend>> = _scheduledSends.asStateFlow()
+
     val prefs: StateFlow<BlikUserPreferences> = prefsStore.preferences.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
         BlikUserPreferences(),
     )
 
+    val unreadChatsCount: StateFlow<Int> = chatRepository.chats
+        .map { list -> list.count { it.unreadCount > 0 } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
     val chats: StateFlow<List<ChatEntity>> = combine(
         chatRepository.chats,
         _searchQuery,
-    ) { all, q ->
-        if (q.isBlank()) all
-        else all.filter {
+        _chatFilter,
+    ) { all, q, filter ->
+        val byFilter = when (filter) {
+            ChatFilter.ALL -> all
+            ChatFilter.UNREAD -> all.filter { it.unreadCount > 0 }
+            ChatFilter.CHANNELS -> all.filter { it.isSystemChannel || it.peerBid == "bID_saved" }
+        }
+        if (q.isBlank()) byFilter
+        else byFilter.filter {
             it.peerName.contains(q, ignoreCase = true) ||
                 it.peerBid.contains(q, ignoreCase = true) ||
-                it.lastMessagePreview.contains(q, ignoreCase = true)
+                it.lastMessagePreview.contains(q, ignoreCase = true) ||
+                it.draftText.contains(q, ignoreCase = true)
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -110,9 +143,11 @@ class ChatsViewModel(
     )
 
     private var panicJob: Job? = null
+    private val scheduledJobs = mutableMapOf<String, Job>()
     private var recorder: MediaRecorder? = null
     private var currentVoiceFile: File? = null
     private var recordStartEpochMs: Long = 0L
+    private val secureRandom = SecureRandom()
 
     init {
         searchGifs("")
@@ -120,6 +155,10 @@ class ChatsViewModel(
 
     fun onSearchChanged(q: String) {
         _searchQuery.value = q
+    }
+
+    fun setChatFilter(filter: ChatFilter) {
+        _chatFilter.value = filter
     }
 
     fun pullToRefresh() {
@@ -158,7 +197,22 @@ class ChatsViewModel(
     suspend fun openOrCreateChatByPeer(peerName: String, peerBid: String): String =
         chatRepository.openOrCreateChatByPeer(peerName = peerName, peerBid = peerBid)
 
-    fun sendText(chatId: String, text: String, replyTo: MessageEntity? = null, flash: Boolean = false) {
+    suspend fun openSavedMessages(): String = chatRepository.openOrCreateSavedMessages()
+
+    fun saveDraft(chatId: String, text: String) {
+        viewModelScope.launch {
+            chatRepository.saveDraft(chatId, text)
+        }
+    }
+
+    fun sendText(
+        chatId: String,
+        text: String,
+        replyTo: MessageEntity? = null,
+        flash: Boolean = false,
+        isSilent: Boolean = false,
+        effectType: String? = null,
+    ) {
         if (text.isBlank()) return
         viewModelScope.launch {
             chatRepository.sendMessage(
@@ -167,7 +221,113 @@ class ChatsViewModel(
                 contentType = if (flash) "flash" else "text",
                 replyTo = replyTo,
                 forceViewOnce = if (flash) true else null,
+                isSilent = isSilent,
+                effectType = effectType,
             )
+        }
+    }
+
+    fun scheduleTextSend(
+        chatId: String,
+        text: String,
+        delayMs: Long,
+        replyTo: MessageEntity? = null,
+    ) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val id = UUID.randomUUID().toString()
+        val item = ScheduledSend(
+            id = id,
+            chatId = chatId,
+            text = clean,
+            executeAtMs = System.currentTimeMillis() + delayMs,
+        )
+        _scheduledSends.update { it + item }
+        val job = viewModelScope.launch {
+            chatRepository.saveDraft(chatId, "")
+            delay(delayMs)
+            _scheduledSends.update { list -> list.filterNot { it.id == id } }
+            scheduledJobs.remove(id)
+            chatRepository.sendMessage(
+                chatId = chatId,
+                plaintext = clean,
+                contentType = "text",
+                replyTo = replyTo,
+                forceViewOnce = false,
+            )
+        }
+        scheduledJobs[id] = job
+    }
+
+    fun cancelScheduledSend(id: String) {
+        scheduledJobs.remove(id)?.cancel()
+        _scheduledSends.update { list -> list.filterNot { it.id == id } }
+    }
+
+    fun sendGameRoll(chatId: String, gameType: String, isRu: Boolean) {
+        val (text, confetti) = when (gameType) {
+            "dice" -> {
+                val roll = 1 + secureRandom.nextInt(6)
+                val label = if (isRu) "🎲 Выпало: *$roll*" else "🎲 Rolled: *$roll*"
+                label to (roll == 6)
+            }
+            "coin" -> {
+                val heads = secureRandom.nextBoolean()
+                val label = if (isRu) {
+                    if (heads) "🪙 Выпал *Орёл*" else "🪙 Выпала *Решка*"
+                } else {
+                    if (heads) "🪙 *Heads*" else "🪙 *Tails*"
+                }
+                label to false
+            }
+            "ball" -> {
+                val answers = if (isRu) {
+                    listOf(
+                        "🎱 Бесспорно, да!",
+                        "🎱 Очень вероятно ✨",
+                        "🎱 Спроси чуть позже ⏳",
+                        "🎱 Знаки говорят: да ⚡",
+                        "🎱 Лучше не торопиться 🫧",
+                        "🎱 Звёзды на твоей стороне 🌟",
+                    )
+                } else {
+                    listOf(
+                        "🎱 Without a doubt!",
+                        "🎱 Very likely ✨",
+                        "🎱 Ask again later ⏳",
+                        "🎱 Signs point to yes ⚡",
+                        "🎱 Better wait a moment 🫧",
+                        "🎱 All signals aligned 🌟",
+                    )
+                }
+                val pick = answers[secureRandom.nextInt(answers.size)]
+                pick to false
+            }
+            else -> {
+                val score = listOf(10, 20, 25, 40, 50, 60)[secureRandom.nextInt(6)]
+                val bull = score == 60
+                val label = if (isRu) {
+                    if (bull) "🎯 *В яблочко!* (60 очков)" else "🎯 Попадание: *$score очков*"
+                } else {
+                    if (bull) "🎯 *Bullseye!* (60 pts)" else "🎯 Hit: *$score pts*"
+                }
+                label to bull
+            }
+        }
+        viewModelScope.launch {
+            chatRepository.sendMessage(
+                chatId = chatId,
+                plaintext = text,
+                contentType = "game",
+                effectType = if (confetti) "confetti" else null,
+                forceViewOnce = false,
+            )
+        }
+    }
+
+    fun toggleReaction(messageId: String, emoji: String) {
+        viewModelScope.launch {
+            chatRepository.toggleReaction(messageId, emoji)
         }
     }
 
@@ -459,5 +619,16 @@ class ChatsViewModel(
         viewModelScope.launch {
             _gifResults.value = transport.searchGifs(query).getOrDefault(emptyList())
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        scheduledJobs.values.forEach { it.cancel() }
+        scheduledJobs.clear()
+        runCatching { recorder?.stop() }
+        runCatching { recorder?.release() }
+        recorder = null
+        currentVoiceFile?.delete()
+        currentVoiceFile = null
     }
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -44,7 +45,7 @@ func New(cfg config.Config, st store.Store, tm *auth.TokenManager, otp auth.OTPP
 		},
 	}
 	s.hub = ws.NewHub(tm, func(bid string) bool {
-		return st.IsBidAvailable(nil, bid)
+		return st.IsBidAvailable(context.Background(), bid)
 	})
 	return s
 }

@@ -32,6 +32,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -53,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -77,6 +80,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.blik.core.data.AuthRepository
+import app.blik.core.data.AvatarStorage
 import app.blik.core.data.BlikPreferencesStore
 import app.blik.core.data.BlikUserPreferences
 import app.blik.core.data.ChatRepository
@@ -90,9 +94,11 @@ import app.blik.core.ui.theme.BlikRadius
 import coil.compose.AsyncImage
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -128,6 +134,12 @@ class ProfileViewModel(
         }
     }
 
+    fun updateStatus(status: String) {
+        viewModelScope.launch {
+            prefsStore.updateProfile(status = status.trim().take(48))
+        }
+    }
+
     fun recordBCardShare() {
         viewModelScope.launch {
             prefsStore.incrementBCardShares()
@@ -157,12 +169,19 @@ fun ProfileScreen(
 
     var editingNickname by remember { mutableStateOf(false) }
     var nicknameDraft by remember(prefs.userNickname) { mutableStateOf(prefs.userNickname) }
+    var editingStatus by remember { mutableStateOf(false) }
+    var statusDraft by remember(prefs.userStatus) { mutableStateOf(prefs.userStatus) }
     var showBCardSheet by remember { mutableStateOf(false) }
 
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
-        if (uri != null) viewModel.updateAvatar(uri.toString())
+        if (uri != null) {
+            scope.launch {
+                val persisted = AvatarStorage.persistAvatarUri(context, uri)
+                viewModel.updateAvatar(persisted ?: uri.toString())
+            }
+        }
     }
 
     val bId = prefs.userBid.ifBlank { "bID_blik_user" }
@@ -225,6 +244,13 @@ fun ProfileScreen(
                         onValueChange = { nicknameDraft = it.take(32) },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            focusedBorderColor = BlikPalette.TurquoisePrimary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            cursorColor = BlikPalette.TurquoisePrimary,
+                        ),
                     )
                     IconButton(
                         onClick = {
@@ -240,7 +266,11 @@ fun ProfileScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
-                    Text(nickname, style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        nickname,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
                     if (prefs.ghostMode) {
                         Spacer(Modifier.width(8.dp))
                         Icon(
@@ -251,7 +281,12 @@ fun ProfileScreen(
                         )
                     }
                     IconButton(onClick = { editingNickname = true }) {
-                        Icon(Icons.Rounded.Edit, contentDescription = "Edit nickname", modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.Rounded.Edit,
+                            contentDescription = "Edit nickname",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             }
@@ -266,6 +301,7 @@ fun ProfileScreen(
                     },
                 shape = RoundedCornerShape(BlikRadius.pill),
                 color = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
+                contentColor = BlikPalette.TurquoisePrimary,
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -283,6 +319,82 @@ fun ProfileScreen(
                         tint = BlikPalette.TurquoisePrimary,
                         modifier = Modifier.size(16.dp),
                     )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            if (editingStatus) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    OutlinedTextField(
+                        value = statusDraft,
+                        onValueChange = { statusDraft = it.take(48) },
+                        placeholder = { Text(stringResource(R.string.profile_status_hint)) },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
+                            focusedBorderColor = BlikPalette.TurquoisePrimary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            cursorColor = BlikPalette.TurquoisePrimary,
+                        ),
+                    )
+                    IconButton(
+                        onClick = {
+                            viewModel.updateStatus(statusDraft)
+                            editingStatus = false
+                        },
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = "Save status", tint = BlikPalette.TurquoisePrimary)
+                    }
+                }
+            } else {
+                val isRu = prefs.language.code == "ru"
+                val presets = if (isRu) {
+                    listOf("🔐 На связи", "🎧 Музыка", "✈️ В пути", "🔕 Занят", "☕ Кофе")
+                } else {
+                    listOf("🔐 Online", "🎧 Listening", "✈️ Traveling", "🔕 Busy", "☕ Coffee")
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Surface(
+                        modifier = Modifier
+                            .testTag("profile_status_pill")
+                            .blikSpringClickable { editingStatus = true },
+                        shape = RoundedCornerShape(BlikRadius.pill),
+                        color = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ) {
+                        Text(
+                            text = prefs.userStatus.ifBlank { "+ ${stringResource(R.string.profile_status_hint)}" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (prefs.userStatus.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(presets) { preset ->
+                            val selected = prefs.userStatus == preset
+                            Surface(
+                                modifier = Modifier.blikSpringClickable {
+                                    viewModel.updateStatus(if (selected) "" else preset)
+                                },
+                                shape = RoundedCornerShape(BlikRadius.pill),
+                                color = if (selected) BlikPalette.TurquoisePrimary else MaterialTheme.colorScheme.surface,
+                                contentColor = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
+                            ) {
+                                Text(
+                                    text = preset,
+                                    color = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -378,7 +490,7 @@ fun ProfileScreen(
                     .padding(horizontal = 24.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                BCardView(nickname = nickname, bId = bId)
+                BCardView(nickname = nickname, bId = bId, status = prefs.userStatus)
                 Spacer(Modifier.height(18.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -387,9 +499,15 @@ fun ProfileScreen(
                     OutlinedButton(
                         onClick = {
                             scope.launch {
-                                val bmp = renderBCardBitmap(nickname, bId)
-                                saveBitmapToGallery(context, bmp, "blik_bcard_$bId.png")
-                                Toast.makeText(context, "Saved B-Card to Gallery", Toast.LENGTH_SHORT).show()
+                                val saved = withContext(Dispatchers.IO) {
+                                    val bmp = renderBCardBitmap(nickname, bId)
+                                    saveBitmapToGallery(context, bmp, "blik_bcard_$bId.png")
+                                }
+                                Toast.makeText(
+                                    context,
+                                    if (saved) "Saved B-Card to Gallery" else "Could not save B-Card",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
                             }
                         },
                         modifier = Modifier
@@ -403,9 +521,11 @@ fun ProfileScreen(
                     }
                     Button(
                         onClick = {
-                            val bmp = renderBCardBitmap(nickname, bId)
-                            shareBCardBitmap(context, bmp, bId)
-                            viewModel.recordBCardShare()
+                            scope.launch {
+                                val bmp = withContext(Dispatchers.IO) { renderBCardBitmap(nickname, bId) }
+                                shareBCardBitmap(context, bmp, bId)
+                                viewModel.recordBCardShare()
+                            }
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -433,6 +553,7 @@ private fun StatPill(label: String, value: String, modifier: Modifier = Modifier
         modifier = modifier,
         shape = RoundedCornerShape(BlikRadius.md),
         color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
             modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
@@ -493,18 +614,21 @@ private fun renderBCardBitmap(nickname: String, bId: String): Bitmap {
     return bmp
 }
 
-private fun saveBitmapToGallery(context: Context, bmp: Bitmap, filename: String) {
-    val values = ContentValues().apply {
-        put(MediaStore.Images.Media.DISPLAY_NAME, filename)
-        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Blik")
+private fun saveBitmapToGallery(context: Context, bmp: Bitmap, filename: String): Boolean {
+    return runCatching {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Blik")
+            }
         }
-    }
-    val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
-    context.contentResolver.openOutputStream(uri)?.use { out ->
-        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-    }
+        val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+        context.contentResolver.openOutputStream(uri)?.use { out ->
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        } ?: return false
+        true
+    }.getOrDefault(false)
 }
 
 private fun shareBCardBitmap(context: Context, bmp: Bitmap, bId: String) {

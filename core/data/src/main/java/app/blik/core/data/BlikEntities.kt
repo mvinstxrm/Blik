@@ -24,6 +24,7 @@ data class ChatEntity(
     val unreadCount: Int = 0,
     val lastMessagePreview: String = "",
     val lastMessageAtEpochMs: Long = System.currentTimeMillis(),
+    val draftText: String = "",
 )
 
 @Entity(tableName = "messages")
@@ -32,7 +33,7 @@ data class MessageEntity(
     val chatId: String,
     val senderId: String,
     val isOutgoing: Boolean,
-    val contentType: String = "text", // text|voice|video|round_video|sticker|gif|file|location|poll|contact|flash|missed_call
+    val contentType: String = "text", // text|voice|video|round_video|sticker|gif|file|location|poll|contact|flash|missed_call|game
     val plaintextPreview: String,
     val ciphertextBase64: String,
     val ratchetHeaderBase64: String,
@@ -53,6 +54,9 @@ data class MessageEntity(
     val isPinned: Boolean = false,
     val blinkedByMe: Boolean = false,
     val blinkCount: Int = 0,
+    val reactionsJson: String = "",
+    val isSilent: Boolean = false,
+    val effectType: String? = null,
     val viewOnce: Boolean = false,
     val viewed: Boolean = false,
     val isEdited: Boolean = false,
@@ -157,6 +161,12 @@ interface ChatDao {
     @Query("UPDATE chats SET unreadCount = 0 WHERE id = :chatId")
     suspend fun markRead(chatId: String)
 
+    @Query("UPDATE chats SET draftText = :draftText WHERE id = :chatId")
+    suspend fun updateDraft(chatId: String, draftText: String)
+
+    @Query("UPDATE chats SET peerId = 'system_blik_alerts', peerName = 'Blik Alerts' WHERE id = 'chat_blink_alerts' OR LOWER(peerName) LIKE '%blink alerts%'")
+    suspend fun migrateLegacyAlertsName()
+
     @Query("DELETE FROM chats WHERE id = :chatId")
     suspend fun deleteChat(chatId: String)
 }
@@ -180,6 +190,9 @@ interface MessageDao {
 
     @Query("UPDATE messages SET blinkedByMe = :blinked, blinkCount = :count WHERE id = :id")
     suspend fun updateBlink(id: String, blinked: Boolean, count: Int)
+
+    @Query("UPDATE messages SET reactionsJson = :reactionsJson WHERE id = :id")
+    suspend fun updateReactions(id: String, reactionsJson: String)
 
     @Query("UPDATE messages SET isPinned = :pinned WHERE id = :id")
     suspend fun setPinned(id: String, pinned: Boolean)

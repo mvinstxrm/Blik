@@ -84,8 +84,41 @@
     <string name="settings_panic_wipe">Экстренное стирание</string>
     <string name="settings_delete_account">Удалить аккаунт</string>
 
+    <string name="sms_channel_name">Blik ID • SMS</string>
+    <string name="sms_channel_desc">Входящие SMS с кодами подтверждения</string>
+    <string name="sms_notification_body">Ваш код подтверждения Blik ID: %1$s. Никому не сообщайте код.</string>
+    <string name="sms_action_autofill">Вставить код</string>
+    <string name="sms_action_copy">Копировать</string>
+    <string name="sms_banner_remote">SMS-код отправлен на %1$s</string>
+    <string name="sms_banner_local">SMS от Blik ID • Код: %1$s</string>
+
+    <string name="chats_saved_messages">Избранное</string>
+    <string name="chats_filter_all">Все</string>
+    <string name="chats_filter_unread">Непрочитанные</string>
+    <string name="chats_filter_channels">Каналы</string>
+    <string name="chats_draft_prefix">Черновик:</string>
+    <string name="chats_silent_label">Без звука</string>
+    <string name="chats_send_silent">Отправить без звука</string>
+    <string name="chats_send_flash">Flash-сообщение (5с)</string>
+    <string name="chats_send_delay_10s">Отложить на 10 сек</string>
+    <string name="chats_send_delay_1m">Отложить на 1 мин</string>
+    <string name="chats_send_confetti">Отправить с салютом</string>
+    <string name="chats_scheduled_banner">Отложенных сообщений: %1$d (нажмите для отмены)</string>
+    <string name="chats_tab_emoji">Эмодзи</string>
+    <string name="chats_tab_stickers">Стикеры</string>
+    <string name="chats_tab_games">Игры</string>
+    <string name="chats_game_dice">Кубик</string>
+    <string name="chats_game_coin">Монетка</string>
+    <string name="chats_game_ball">Шар</string>
+    <string name="chats_game_darts">Дартс</string>
+    <string name="chats_spoiler_hint">Нажмите, чтобы открыть спойлер</string>
+
+    <string name="people_scan_qr">Сканировать QR</string>
+    <string name="people_qr_hint">Наведите камеру на QR-код B-Card</string>
+
     <string name="profile_copied">Скопировано</string>
     <string name="profile_share_bcard">Поделиться B-Card</string>
     <string name="profile_manage_devices">Устройства</string>
     <string name="profile_logout">Выйти</string>
+    <string name="profile_status_hint">Статус / настроение</string>
 </resources>

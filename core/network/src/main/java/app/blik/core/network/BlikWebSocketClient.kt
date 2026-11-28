@@ -156,9 +156,9 @@ object BlikNetworkFactory {
         }
 
         val builder = OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(2500, TimeUnit.MILLISECONDS)
+            .readTimeout(5000, TimeUnit.MILLISECONDS)
+            .writeTimeout(15000, TimeUnit.MILLISECONDS)
             .pingInterval(30, TimeUnit.SECONDS)
             .addInterceptor(authInterceptor)
 

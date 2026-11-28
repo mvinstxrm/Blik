@@ -9,9 +9,11 @@ on:
       version_name:
         description: "SemVer version name (e.g. 0.1.0)"
         required: true
+        default: "0.1.0"
       version_code:
         description: "Monotonic integer versionCode"
         required: true
+        default: "1"
 
 permissions:
   contents: write
@@ -47,34 +49,75 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
-      - name: Configure Android SDK (API 36)
+      - name: Configure Android SDK (API 36.1)
         run: |
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | head -n 1)"
-          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -r | head -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $SDK_ROOT/cmdline-tools"
+            exit 1
+          fi
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36.1" >/dev/null 2>&1 || true
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "9.0.0"
+          gradle-version: "9.3.1"
 
-      - name: Decode release keystore
+      - name: Decode release & debug keystores
+        env:
+          ANDROID_KEYSTORE_BASE64: "${{ secrets.ANDROID_KEYSTORE_BASE64 }}"
+          IN_STORE_PASS: "${{ secrets.STORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}"
+          IN_KEY_PASS: "${{ secrets.KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}"
         run: |
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "${{ github.workspace }}/release.jks"
+          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+          KEYSTORE_TARGET="${{ github.workspace }}/release.jks"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_TARGET"
+            echo "KEYSTORE_PATH=$KEYSTORE_TARGET" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$IN_STORE_PASS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$IN_KEY_PASS" >> "$GITHUB_ENV"
+            echo "IS_EPHEMERAL_SIGNING=false" >> "$GITHUB_ENV"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 not set; generating ephemeral CI signing key for manual packaging."
+            keytool -genkeypair -noprompt -keystore "$KEYSTORE_TARGET" -alias upload \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android \
+              -dname "CN=Blik CI, OU=Mobile, O=Blik, L=Almaty, S=Almaty, C=KZ"
+            echo "KEYSTORE_PATH=$KEYSTORE_TARGET" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "IS_EPHEMERAL_SIGNING=true" >> "$GITHUB_ENV"
+          else
+            echo "::error::Missing ANDROID_KEYSTORE_BASE64 secret for release tag signing."
+            exit 1
+          fi
 
-      - name: Build signed universal APK, ABI splits & AAB
+      - name: Build signed universal APK & ABI splits
         env:
           CI: "true"
           CI_RELEASE: "true"
-          KEYSTORE_PATH: "${{ github.workspace }}/release.jks"
-          STORE_PASSWORD: "${{ secrets.STORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}"
-          KEY_PASSWORD: "${{ secrets.KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}"
           VERSION_NAME: "${{ steps.version.outputs.version_name }}"
           VERSION_CODE: "${{ steps.version.outputs.version_code }}"
         run: |
-          gradle :app:assembleRelease :app:bundleRelease -PenableMinify=true -PenableAbiSplits=true --no-daemon
+          gradle :app:assembleRelease -PenableMinify=true -PenableAbiSplits=true --no-daemon
+
+      - name: Build signed Android App Bundle (AAB)
+        env:
+          CI: "true"
+          CI_RELEASE: "false"
+          VERSION_NAME: "${{ steps.version.outputs.version_name }}"
+          VERSION_CODE: "${{ steps.version.outputs.version_code }}"
+        run: |
+          gradle :app:bundleRelease -PenableMinify=true --no-daemon
 
       - name: Package & hash release artifacts
         env:
@@ -82,8 +125,22 @@ jobs:
         run: |
           mkdir -p release-artifacts
           cp app/build/outputs/apk/release/app-universal-release.apk "release-artifacts/blik-${VNAME}-universal.apk"
+          for abi_apk in app/build/outputs/apk/release/app-*-release.apk; do
+            [ -f "$abi_apk" ] || continue
+            base=$(basename "$abi_apk")
+            if [ "$base" != "app-universal-release.apk" ]; then
+              cp "$abi_apk" "release-artifacts/blik-${VNAME}-${base#app-}"
+            fi
+          done
           cp app/build/outputs/bundle/release/app-release.aab "release-artifacts/blik-${VNAME}.aab"
-          (cd release-artifacts && sha256sum "blik-${VNAME}-universal.apk" "blik-${VNAME}.aab" > SHA256SUMS.txt)
+          (cd release-artifacts && sha256sum * > SHA256SUMS.txt)
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: blik-release-${{ steps.version.outputs.version_name }}
+          path: release-artifacts/
+          retention-days: 14
 
       - name: Generate release notes
         id: notes
@@ -95,13 +152,17 @@ jobs:
             echo "# Blik v${VNAME}"
             echo ""
             echo "Signal-grade privacy with Telegram-grade polish."
+            if [ "${IS_EPHEMERAL_SIGNING}" = "true" ]; then
+              echo ""
+              echo "> Note: Built via manual workflow_dispatch using an ephemeral CI signing key."
+            fi
             echo ""
             echo "## Install"
             echo "\`\`\`bash"
             echo "adb install blik-${VNAME}-universal.apk"
             echo "\`\`\`"
             echo ""
-            echo "Verify integrity with \`SHA256SUMS.txt\` and review our [Threat Model](docs/THREAT_MODEL.md)."
+            echo "Verify integrity with \`SHA256SUMS.txt\`."
             echo ""
             echo "## Changes"
             if [ -n "$PREV_TAG" ]; then
@@ -112,31 +173,34 @@ jobs:
           } > release-notes.md
 
       - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: "v${{ steps.version.outputs.version_name }}"
           name: "Blik v${{ steps.version.outputs.version_name }}"
           body_path: release-notes.md
           prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
-          files: |
-            release-artifacts/blik-${{ steps.version.outputs.version_name }}-universal.apk
-            release-artifacts/blik-${{ steps.version.outputs.version_name }}.aab
-            release-artifacts/SHA256SUMS.txt
+          files: release-artifacts/*
 
       - name: Clean up release keystore
         if: always()
         run: rm -f "${{ github.workspace }}/release.jks"
 
       - name: Notify Discord (optional)
-        if: ${{ secrets.DISCORD_WEBHOOK_URL != '' }}
+        env:
+          DISCORD_WEBHOOK_URL: "${{ secrets.DISCORD_WEBHOOK_URL }}"
+        if: env.DISCORD_WEBHOOK_URL != ''
         run: |
-          curl -H "Content-Type: application/json" \
-            -d "{\"content\":\"Blik v${{ steps.version.outputs.version_name }} released!\"}" \
-            "${{ secrets.DISCORD_WEBHOOK_URL }}"
+          curl -fsSL -H "Content-Type: application/json" \
+            -d "{\"content\":\"Blik v${{ steps.version.outputs.version_name }} packaged!\"}" \
+            "$DISCORD_WEBHOOK_URL"
 
       - name: Notify Telegram (optional)
-        if: ${{ secrets.TELEGRAM_RELEASE_BOT_TOKEN != '' && secrets.TELEGRAM_RELEASE_CHAT_ID != '' }}
+        env:
+          TELEGRAM_RELEASE_BOT_TOKEN: "${{ secrets.TELEGRAM_RELEASE_BOT_TOKEN }}"
+          TELEGRAM_RELEASE_CHAT_ID: "${{ secrets.TELEGRAM_RELEASE_CHAT_ID }}"
+        if: env.TELEGRAM_RELEASE_BOT_TOKEN != '' && env.TELEGRAM_RELEASE_CHAT_ID != ''
         run: |
-          curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_RELEASE_BOT_TOKEN }}/sendMessage" \
-            -d chat_id="${{ secrets.TELEGRAM_RELEASE_CHAT_ID }}" \
-            -d text="Blik v${{ steps.version.outputs.version_name }} released on GitHub!"
+          curl -fsSL -X POST "https://api.telegram.org/bot${TELEGRAM_RELEASE_BOT_TOKEN}/sendMessage" \
+            -d chat_id="$TELEGRAM_RELEASE_CHAT_ID" \
+            -d text="Blik v${{ steps.version.outputs.version_name }} packaged on GitHub!"

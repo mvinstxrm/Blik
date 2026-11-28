@@ -25,10 +25,15 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,13 +42,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +62,7 @@ import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -67,6 +76,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RadioButtonChecked
@@ -75,17 +85,20 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -105,12 +118,14 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -132,9 +147,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatDetailScreen(
     chatId: String,
@@ -156,13 +175,17 @@ fun ChatDetailScreen(
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val gifs by viewModel.gifResults.collectAsStateWithLifecycle()
+    val scheduledSends by viewModel.scheduledSends.collectAsStateWithLifecycle()
+    val chatScheduled = remember(scheduledSends, chatId) { scheduledSends.filter { it.chatId == chatId } }
+    val isRu = prefs.language.code == "ru"
 
     DisposableEffect(prefs.screenSecurityEnabled) {
         SecurityIntegrity.setFlagSecure(activity, prefs.screenSecurityEnabled)
         onDispose { SecurityIntegrity.setFlagSecure(activity, false) }
     }
 
-    var inputText by remember { mutableStateOf("") }
+    var inputText by remember(chatId) { mutableStateOf("") }
+    var draftLoadedForChat by remember { mutableStateOf<String?>(null) }
     var replyTarget by remember { mutableStateOf<MessageEntity?>(null) }
     var editingTarget by remember { mutableStateOf<MessageEntity?>(null) }
     var forwardTarget by remember { mutableStateOf<MessageEntity?>(null) }
@@ -171,7 +194,38 @@ fun ChatDetailScreen(
     var attachInitialTab by remember { mutableStateOf(AttachSheetTab.MENU) }
     var showPollDialog by remember { mutableStateOf(false) }
     var showEmojiStrip by remember { mutableStateOf(false) }
+    var emojiPanelTab by remember { mutableIntStateOf(0) } // 0=emoji, 1=stickers, 2=games
+    var stickerPackIdx by remember { mutableIntStateOf(0) }
     var flashArmActive by remember { mutableStateOf(false) }
+    var showSendOptionsMenu by remember { mutableStateOf(false) }
+    var confettiTrigger by remember { mutableIntStateOf(0) }
+
+    // Load saved draft once when chat opens
+    LaunchedEffect(chatId, chat?.id) {
+        val loaded = chat ?: return@LaunchedEffect
+        if (draftLoadedForChat != chatId) {
+            draftLoadedForChat = chatId
+            if (inputText.isEmpty() && loaded.draftText.isNotBlank()) {
+                inputText = loaded.draftText
+            }
+        }
+    }
+
+    // Auto-save draft with debounce
+    LaunchedEffect(chatId, inputText, editingTarget) {
+        if (editingTarget == null && draftLoadedForChat == chatId) {
+            delay(280L)
+            viewModel.saveDraft(chatId, inputText)
+        }
+    }
+
+    DisposableEffect(chatId) {
+        onDispose {
+            if (editingTarget == null) {
+                viewModel.saveDraft(chatId, inputText)
+            }
+        }
+    }
 
     var activeFlashMessage by remember { mutableStateOf<MessageEntity?>(null) }
     var fullScreenPhotoMsg by remember { mutableStateOf<MessageEntity?>(null) }
@@ -209,6 +263,10 @@ fun ChatDetailScreen(
     }
 
     val listState = rememberLazyListState()
+    val showScrollToBottom by remember {
+        derivedStateOf { listState.canScrollForward && messages.size > 4 }
+    }
+
     LaunchedEffect(chatId, messages.size) {
         if (messages.isNotEmpty() && !showSearchBar) {
             listState.animateScrollToItem(messages.lastIndex)
@@ -246,93 +304,115 @@ fun ChatDetailScreen(
     ) {
         // Top Bar
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
             tonalElevation = 2.dp,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack, modifier = Modifier.testTag("chat_back_button")) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                }
+            Column {
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(BlikRadius.md))
-                        .clickable { showChatInfoSheet = true }
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BlikAvatar(
-                        name = chat?.peerName ?: "Blik",
-                        avatarUrl = chat?.peerAvatarUrl,
-                        size = 42.dp,
-                        isSystemChannel = chat?.isSystemChannel == true,
-                        isVerified = chat?.isVerified == true,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = chat?.peerName ?: "Chat",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("chat_back_button")) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onSurface,
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Rounded.Lock,
-                                contentDescription = null,
-                                tint = BlikPalette.TurquoisePrimary,
-                                modifier = Modifier.size(11.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(BlikRadius.md))
+                            .clickable { showChatInfoSheet = true }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BlikAvatar(
+                            name = chat?.peerName ?: "Blik",
+                            avatarUrl = chat?.peerAvatarUrl,
+                            size = 42.dp,
+                            isSystemChannel = chat?.isSystemChannel == true,
+                            isVerified = chat?.isVerified == true,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column {
                             Text(
-                                text = chat?.peerBid ?: "bID_...",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = chat?.peerName ?: "Chat",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = BlikPalette.TurquoisePrimary,
+                                    modifier = Modifier.size(11.dp),
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = chat?.peerBid ?: "bID_...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            showSearchBar = !showSearchBar
+                            if (!showSearchBar) searchQuery = ""
+                        },
+                    ) {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = "Search messages",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    if (chat?.isSystemChannel != true) {
+                        IconButton(
+                            onClick = {
+                                onStartCall(chat?.peerName ?: "Peer", chat?.peerBid ?: "bID_peer", false)
+                            },
+                            modifier = Modifier.testTag("voice_call_button"),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Call,
+                                contentDescription = "Voice Call",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                onStartCall(chat?.peerName ?: "Peer", chat?.peerBid ?: "bID_peer", true)
+                            },
+                            modifier = Modifier.testTag("video_call_button"),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Videocam,
+                                contentDescription = "Video Call",
+                                tint = MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }
                 }
-                IconButton(
-                    onClick = {
-                        showSearchBar = !showSearchBar
-                        if (!showSearchBar) searchQuery = ""
-                    },
-                ) {
-                    Icon(Icons.Rounded.Search, contentDescription = "Search messages")
-                }
-                if (chat?.isSystemChannel != true) {
-                    IconButton(
-                        onClick = {
-                            onStartCall(chat?.peerName ?: "Peer", chat?.peerBid ?: "bID_peer", false)
-                        },
-                        modifier = Modifier.testTag("voice_call_button"),
-                    ) {
-                        Icon(Icons.Rounded.Call, contentDescription = "Voice Call")
-                    }
-                    IconButton(
-                        onClick = {
-                            onStartCall(chat?.peerName ?: "Peer", chat?.peerBid ?: "bID_peer", true)
-                        },
-                        modifier = Modifier.testTag("video_call_button"),
-                    ) {
-                        Icon(Icons.Rounded.Videocam, contentDescription = "Video Call")
-                    }
-                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
             }
         }
 
         // In-Chat Search Bar
         AnimatedVisibility(visible = showSearchBar) {
-            Surface(color = MaterialTheme.colorScheme.surface) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -349,6 +429,13 @@ fun ChatDetailScreen(
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(BlikRadius.pill),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            focusedBorderColor = BlikPalette.TurquoisePrimary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            cursorColor = BlikPalette.TurquoisePrimary,
+                        ),
                     )
                     if (searchMatches.isNotEmpty()) {
                         Spacer(Modifier.width(6.dp))
@@ -362,14 +449,22 @@ fun ChatDetailScreen(
                                 searchMatchIndex = if (searchMatchIndex > 0) searchMatchIndex - 1 else searchMatches.lastIndex
                             },
                         ) {
-                            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous")
+                            Icon(
+                                Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = "Previous",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
                         }
                         IconButton(
                             onClick = {
                                 searchMatchIndex = if (searchMatchIndex < searchMatches.lastIndex) searchMatchIndex + 1 else 0
                             },
                         ) {
-                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next")
+                            Icon(
+                                Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Next",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
                         }
                     }
                     IconButton(
@@ -378,7 +473,11 @@ fun ChatDetailScreen(
                             searchQuery = ""
                         },
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close search")
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Close search",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
             }
@@ -388,7 +487,8 @@ fun ChatDetailScreen(
         AnimatedVisibility(visible = pinnedMessage != null) {
             pinnedMessage?.let { pinned ->
                 Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
@@ -416,79 +516,160 @@ fun ChatDetailScreen(
                             onClick = { viewModel.pinMessage(pinned.id, false) },
                             modifier = Modifier.size(32.dp),
                         ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Unpin", modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Unpin",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Messages List
-        LazyColumn(
-            state = listState,
+        // Messages List + Confetti + Scroll-to-Bottom FAB
+        Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(messages, key = { it.id }) { msg ->
-                val isSearchMatch = searchQuery.isNotBlank() &&
-                    (msg.plaintextPreview.contains(searchQuery, ignoreCase = true) ||
-                        (msg.fileName?.contains(searchQuery, ignoreCase = true) == true))
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(messages, key = { _, m -> m.id }) { idx, msg ->
+                    val showDayDivider = remember(msg.id, idx) {
+                        if (idx == 0) true
+                        else !isSameCalendarDay(messages[idx - 1].createdAtEpochMs, msg.createdAtEpochMs)
+                    }
+                    if (showDayDivider) {
+                        DayDividerPill(epochMs = msg.createdAtEpochMs)
+                        Spacer(Modifier.height(6.dp))
+                    }
 
-                MessageBubbleRow(
-                    msg = msg,
-                    highlighted = isSearchMatch,
-                    onDoubleTapBlink = { viewModel.toggleBlink(msg.id) },
-                    onOpenFlash = { activeFlashMessage = msg },
-                    onOpenPhoto = { fullScreenPhotoMsg = msg },
-                    onOpenVideo = { fullScreenVideoMsg = msg },
-                    onOpenFile = {
-                        if (!MediaStorageHelper.openWithSystem(context, msg.mediaUri, msg.mimeType)) {
-                            Toast.makeText(context, "Unable to open file", Toast.LENGTH_SHORT).show()
+                    val isSearchMatch = searchQuery.isNotBlank() &&
+                        (msg.plaintextPreview.contains(searchQuery, ignoreCase = true) ||
+                            (msg.fileName?.contains(searchQuery, ignoreCase = true) == true))
+
+                    MessageBubbleRow(
+                        msg = msg,
+                        highlighted = isSearchMatch,
+                        onDoubleTapBlink = {
+                            viewModel.toggleBlink(msg.id)
+                            ChatSoundPlayer.playReaction(prefs)
+                            confettiTrigger++
+                        },
+                        onToggleReaction = { emoji ->
+                            viewModel.toggleReaction(msg.id, emoji)
+                            ChatSoundPlayer.playReaction(prefs)
+                            if (emoji == "🎉") confettiTrigger++
+                        },
+                        onTriggerConfetti = { confettiTrigger++ },
+                        onOpenFlash = { activeFlashMessage = msg },
+                        onOpenPhoto = { fullScreenPhotoMsg = msg },
+                        onOpenVideo = { fullScreenVideoMsg = msg },
+                        onOpenFile = {
+                            if (!MediaStorageHelper.openWithSystem(context, msg.mediaUri, msg.mimeType)) {
+                                Toast.makeText(context, "Unable to open file", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        onOpenLocation = {
+                            val lat = msg.locationLat ?: 43.2389
+                            val lng = msg.locationLng ?: 76.8897
+                            val mapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:$lat,$lng?q=$lat,$lng(Blik Location)"))
+                            runCatching { context.startActivity(mapIntent) }
+                        },
+                        onOpenContact = {
+                            val cName = msg.contactName ?: return@MessageBubbleRow
+                            val cBid = msg.contactBid ?: cName
+                            scope.launch {
+                                val targetChatId = viewModel.openOrCreateChatByPeer(cName, cBid)
+                                onOpenChat(targetChatId)
+                            }
+                        },
+                        onJumpToReply = { replyId ->
+                            val replyIdx = messages.indexOfFirst { it.id == replyId }
+                            if (replyIdx >= 0) scope.launch { listState.animateScrollToItem(replyIdx) }
+                        },
+                        onVotePoll = { optId -> viewModel.votePoll(msg.id, optId) },
+                        onReply = {
+                            editingTarget = null
+                            replyTarget = msg
+                        },
+                        onEdit = {
+                            replyTarget = null
+                            editingTarget = msg
+                            inputText = msg.plaintextPreview
+                        },
+                        onForward = { forwardTarget = msg },
+                        onCopy = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("Message", msg.plaintextPreview))
+                            Toast.makeText(context, R.string.profile_copied, Toast.LENGTH_SHORT).show()
+                        },
+                        onPin = { viewModel.pinMessage(msg.id, !msg.isPinned) },
+                        onDelete = { viewModel.deleteMessage(msg.id) },
+                        onCallBack = {
+                            onStartCall(chat?.peerName ?: "Peer", chat?.peerBid ?: "bID_peer", false)
+                        },
+                    )
+                }
+            }
+
+            ConfettiBurstOverlay(triggerKey = confettiTrigger)
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showScrollToBottom,
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp),
+            ) {
+                SmallFloatingActionButton(
+                    onClick = {
+                        if (messages.isNotEmpty()) {
+                            scope.launch { listState.animateScrollToItem(messages.lastIndex) }
                         }
                     },
-                    onOpenLocation = {
-                        val lat = msg.locationLat ?: 43.2389
-                        val lng = msg.locationLng ?: 76.8897
-                        val mapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:$lat,$lng?q=$lat,$lng(Blik Location)"))
-                        runCatching { context.startActivity(mapIntent) }
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = BlikPalette.TurquoisePrimary,
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("scroll_to_bottom_fab"),
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Scroll to bottom")
+                }
+            }
+        }
+
+        // Scheduled Delayed Messages Banner
+        AnimatedVisibility(visible = chatScheduled.isNotEmpty()) {
+            Surface(
+                color = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
+                contentColor = BlikPalette.TurquoisePrimary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        chatScheduled.firstOrNull()?.let { viewModel.cancelScheduledSend(it.id) }
                     },
-                    onOpenContact = {
-                        val cName = msg.contactName ?: return@MessageBubbleRow
-                        val cBid = msg.contactBid ?: cName
-                        scope.launch {
-                            val targetChatId = viewModel.openOrCreateChatByPeer(cName, cBid)
-                            onOpenChat(targetChatId)
-                        }
-                    },
-                    onJumpToReply = { replyId ->
-                        val idx = messages.indexOfFirst { it.id == replyId }
-                        if (idx >= 0) scope.launch { listState.animateScrollToItem(idx) }
-                    },
-                    onVotePoll = { optId -> viewModel.votePoll(msg.id, optId) },
-                    onReply = {
-                        editingTarget = null
-                        replyTarget = msg
-                    },
-                    onEdit = {
-                        replyTarget = null
-                        editingTarget = msg
-                        inputText = msg.plaintextPreview
-                    },
-                    onForward = { forwardTarget = msg },
-                    onCopy = {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("Message", msg.plaintextPreview))
-                        Toast.makeText(context, R.string.profile_copied, Toast.LENGTH_SHORT).show()
-                    },
-                    onPin = { viewModel.pinMessage(msg.id, !msg.isPinned) },
-                    onDelete = { viewModel.deleteMessage(msg.id) },
-                    onCallBack = {
-                        onStartCall(chat?.peerName ?: "Peer", chat?.peerBid ?: "bID_peer", false)
-                    },
-                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Schedule, contentDescription = null, tint = BlikPalette.TurquoisePrimary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.chats_scheduled_banner, chatScheduled.size),
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        color = BlikPalette.TurquoisePrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(Icons.Rounded.Close, contentDescription = "Cancel scheduled", tint = BlikPalette.TurquoisePrimary, modifier = Modifier.size(16.dp))
+                }
             }
         }
 
@@ -496,7 +677,10 @@ fun ChatDetailScreen(
         AnimatedVisibility(visible = replyTarget != null || editingTarget != null) {
             val activeTarget = editingTarget ?: replyTarget
             activeTarget?.let { target ->
-                Surface(color = MaterialTheme.colorScheme.surface) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -535,29 +719,136 @@ fun ChatDetailScreen(
                             },
                             modifier = Modifier.size(32.dp),
                         ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Cancel", modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Cancel",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Inline Emoji Strip
+        // 3-Tab Emoji / Stickers / Games Panel
         AnimatedVisibility(visible = showEmojiStrip) {
-            val emojis = listOf("😊", "😂", "🩵", "🔥", "👍", "🔒", "⚡", "👻", "🎉", "🙏")
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Row(
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            ) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
-                    emojis.forEach { em ->
-                        Text(
-                            text = em,
-                            fontSize = 22.sp,
-                            modifier = Modifier.clickable { inputText += em },
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        val tabs = listOf(
+                            0 to stringResource(R.string.chats_tab_emoji),
+                            1 to stringResource(R.string.chats_tab_stickers),
+                            2 to stringResource(R.string.chats_tab_games),
                         )
+                        tabs.forEach { (idx, label) ->
+                            val selected = emojiPanelTab == idx
+                            Surface(
+                                modifier = Modifier.clickable { emojiPanelTab = idx },
+                                shape = RoundedCornerShape(BlikRadius.pill),
+                                color = if (selected) BlikPalette.TurquoisePrimary else MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    when (emojiPanelTab) {
+                        0 -> {
+                            val emojis = listOf("😊", "😂", "🩵", "🔥", "👍", "🔒", "⚡", "👻", "🎉", "🙏", "🥳", "🚀", "💎", "👀", "🤝", "💯")
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(emojis) { em ->
+                                    Text(
+                                        text = em,
+                                        fontSize = 24.sp,
+                                        modifier = Modifier.clickable { inputText += em },
+                                    )
+                                }
+                            }
+                        }
+                        1 -> {
+                            val pack = BuiltInStickerPacks.packs[stickerPackIdx]
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                items(BuiltInStickerPacks.packs.indices.toList()) { idx ->
+                                    val p = BuiltInStickerPacks.packs[idx]
+                                    Surface(
+                                        modifier = Modifier.clickable { stickerPackIdx = idx },
+                                        shape = RoundedCornerShape(BlikRadius.pill),
+                                        color = if (idx == stickerPackIdx) BlikPalette.TurquoisePrimary.copy(alpha = 0.22f)
+                                        else MaterialTheme.colorScheme.surfaceVariant,
+                                    ) {
+                                        Text(
+                                            text = p.title,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (idx == stickerPackIdx) BlikPalette.TurquoisePrimary else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(pack.stickers) { sticker ->
+                                    Text(
+                                        text = sticker,
+                                        fontSize = 30.sp,
+                                        modifier = Modifier.clickable {
+                                            viewModel.sendSticker(chatId, sticker)
+                                            ChatSoundPlayer.playSend(prefs)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        else -> {
+                            val games = listOf(
+                                Triple("dice", "🎲", stringResource(R.string.chats_game_dice)),
+                                Triple("coin", "🪙", stringResource(R.string.chats_game_coin)),
+                                Triple("ball", "🎱", stringResource(R.string.chats_game_ball)),
+                                Triple("darts", "🎯", stringResource(R.string.chats_game_darts)),
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(games, key = { it.first }) { (type, icon, label) ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .testTag("game_btn_$type")
+                                            .blikSpringClickable {
+                                                viewModel.sendGameRoll(chatId, type, isRu)
+                                                ChatSoundPlayer.playSend(prefs)
+                                                showEmojiStrip = false
+                                            },
+                                        shape = RoundedCornerShape(BlikRadius.md),
+                                        color = BlikPalette.TurquoisePrimary.copy(alpha = 0.16f),
+                                        contentColor = BlikPalette.TurquoisePrimary,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(icon, fontSize = 18.sp)
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -568,15 +859,19 @@ fun ChatDetailScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
-                Text(
-                    text = stringResource(R.string.chats_readonly_banner),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = BlikPalette.TurquoisePrimary,
-                    modifier = Modifier
-                        .padding(vertical = 16.dp, horizontal = 20.dp)
-                        .testTag("readonly_channel_banner"),
-                )
+                Column {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    Text(
+                        text = stringResource(R.string.chats_readonly_banner),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = BlikPalette.TurquoisePrimary,
+                        modifier = Modifier
+                            .padding(vertical = 16.dp, horizontal = 20.dp)
+                            .testTag("readonly_channel_banner"),
+                    )
+                }
             }
         } else if (isRecordingVoice) {
             VoiceRecordingBar(
@@ -588,12 +883,14 @@ fun ChatDetailScreen(
                 },
                 onSend = {
                     viewModel.stopAndSendVoice(chatId, send = true)
+                    ChatSoundPlayer.playSend(prefs)
                     isRecordingVoice = false
                 },
             )
         } else {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 tonalElevation = 4.dp,
             ) {
                 Row(
@@ -653,7 +950,11 @@ fun ChatDetailScreen(
                         },
                         trailingIcon = {
                             IconButton(onClick = { showEmojiStrip = !showEmojiStrip }) {
-                                Icon(Icons.Rounded.EmojiEmotions, contentDescription = "Emoji")
+                                Icon(
+                                    Icons.Rounded.EmojiEmotions,
+                                    contentDescription = "Emoji",
+                                    tint = if (showEmojiStrip) BlikPalette.TurquoisePrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         },
                         shape = RoundedCornerShape(BlikRadius.pill),
@@ -674,31 +975,111 @@ fun ChatDetailScreen(
                         label = "sendMicMorph",
                     ) { hasText ->
                         if (hasText) {
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(BlikPalette.TurquoisePrimary)
-                                    .testTag("send_message_button")
-                                    .blikSpringClickable {
-                                        val edit = editingTarget
-                                        if (edit != null) {
-                                            viewModel.editMessage(edit.id, inputText)
-                                            editingTarget = null
-                                        } else {
-                                            viewModel.sendText(chatId, inputText, replyTarget, flash = flashArmActive)
+                            Box {
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                        .background(BlikPalette.TurquoisePrimary)
+                                        .testTag("send_message_button")
+                                        .combinedClickable(
+                                            onClick = {
+                                                val edit = editingTarget
+                                                if (edit != null) {
+                                                    viewModel.editMessage(edit.id, inputText)
+                                                    editingTarget = null
+                                                } else {
+                                                    val hasConfetti = inputText.contains("🎉")
+                                                    viewModel.sendText(
+                                                        chatId = chatId,
+                                                        text = inputText,
+                                                        replyTo = replyTarget,
+                                                        flash = flashArmActive,
+                                                        effectType = if (hasConfetti) "confetti" else null,
+                                                    )
+                                                    if (hasConfetti) confettiTrigger++
+                                                    ChatSoundPlayer.playSend(prefs)
+                                                    replyTarget = null
+                                                    flashArmActive = false
+                                                }
+                                                inputText = ""
+                                                viewModel.saveDraft(chatId, "")
+                                            },
+                                            onLongClick = {
+                                                if (editingTarget == null) {
+                                                    showSendOptionsMenu = true
+                                                }
+                                            },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (editingTarget != null) Icons.Rounded.Done else Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = "Send",
+                                        tint = Color.Black,
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showSendOptionsMenu,
+                                    onDismissRequest = { showSendOptionsMenu = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.chats_send_silent)) },
+                                        leadingIcon = { Icon(Icons.Rounded.NotificationsOff, contentDescription = null) },
+                                        onClick = {
+                                            viewModel.sendText(chatId, inputText, replyTarget, isSilent = true)
+                                            inputText = ""
                                             replyTarget = null
-                                            flashArmActive = false
-                                        }
-                                        inputText = ""
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = if (editingTarget != null) Icons.Rounded.Done else Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Send",
-                                    tint = Color.Black,
-                                )
+                                            viewModel.saveDraft(chatId, "")
+                                            showSendOptionsMenu = false
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.chats_send_flash)) },
+                                        leadingIcon = { Icon(Icons.Rounded.FlashOn, contentDescription = null, tint = BlikPalette.TurquoisePrimary) },
+                                        onClick = {
+                                            viewModel.sendText(chatId, inputText, replyTarget, flash = true)
+                                            ChatSoundPlayer.playSend(prefs)
+                                            inputText = ""
+                                            replyTarget = null
+                                            viewModel.saveDraft(chatId, "")
+                                            showSendOptionsMenu = false
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.chats_send_delay_10s)) },
+                                        leadingIcon = { Icon(Icons.Rounded.Schedule, contentDescription = null) },
+                                        onClick = {
+                                            viewModel.scheduleTextSend(chatId, inputText, 10_000L, replyTarget)
+                                            inputText = ""
+                                            replyTarget = null
+                                            showSendOptionsMenu = false
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.chats_send_delay_1m)) },
+                                        leadingIcon = { Icon(Icons.Rounded.Schedule, contentDescription = null) },
+                                        onClick = {
+                                            viewModel.scheduleTextSend(chatId, inputText, 60_000L, replyTarget)
+                                            inputText = ""
+                                            replyTarget = null
+                                            showSendOptionsMenu = false
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.chats_send_confetti)) },
+                                        leadingIcon = { Icon(Icons.Rounded.Celebration, contentDescription = null, tint = BlikPalette.TurquoisePrimary) },
+                                        onClick = {
+                                            viewModel.sendText(chatId, inputText, replyTarget, effectType = "confetti")
+                                            ChatSoundPlayer.playSend(prefs)
+                                            confettiTrigger++
+                                            inputText = ""
+                                            replyTarget = null
+                                            viewModel.saveDraft(chatId, "")
+                                            showSendOptionsMenu = false
+                                        },
+                                    )
+                                }
                             }
                         } else {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -852,6 +1233,7 @@ private fun VoiceRecordingBar(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 6.dp,
     ) {
         Row(
@@ -910,12 +1292,14 @@ private fun VoiceRecordingBar(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun MessageBubbleRow(
     msg: MessageEntity,
     highlighted: Boolean,
     onDoubleTapBlink: () -> Unit,
+    onToggleReaction: (String) -> Unit,
+    onTriggerConfetti: () -> Unit,
     onOpenFlash: () -> Unit,
     onOpenPhoto: () -> Unit,
     onOpenVideo: () -> Unit,
@@ -933,11 +1317,22 @@ private fun MessageBubbleRow(
     onCallBack: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val blikColors = LocalBlikColors.current
     var showMenu by remember { mutableStateOf(false) }
 
+    val maxDragPx = with(density) { 64.dp.toPx() }
+    val triggerThresholdPx = with(density) { 42.dp.toPx() }
+    val swipeOffset = remember(msg.id) { Animatable(0f) }
+    var triggeredSwipeHaptic by remember(msg.id) { mutableStateOf(false) }
+
     val timeLabel = remember(msg.createdAtEpochMs) {
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.createdAtEpochMs))
+    }
+    val reactionsMap = remember(msg.reactionsJson) {
+        if (msg.reactionsJson.isBlank()) emptyMap()
+        else runCatching { Json.decodeFromString<Map<String, Int>>(msg.reactionsJson) }.getOrDefault(emptyMap())
     }
 
     val bubbleColor = when {
@@ -957,10 +1352,48 @@ private fun MessageBubbleRow(
     )
 
     Box(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .draggable(
+                orientation = Orientation.Horizontal,
+                state = rememberDraggableState { delta ->
+                    val next = if (msg.isOutgoing) {
+                        (swipeOffset.value + delta).coerceIn(-maxDragPx, 0f)
+                    } else {
+                        (swipeOffset.value + delta).coerceIn(0f, maxDragPx)
+                    }
+                    if (!triggeredSwipeHaptic && abs(next) >= triggerThresholdPx) {
+                        triggeredSwipeHaptic = true
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                    scope.launch { swipeOffset.snapTo(next) }
+                },
+                onDragStopped = {
+                    if (abs(swipeOffset.value) >= triggerThresholdPx) {
+                        onReply()
+                    }
+                    triggeredSwipeHaptic = false
+                    scope.launch { swipeOffset.animateTo(0f, tween(180)) }
+                },
+            ),
         contentAlignment = if (msg.isOutgoing) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
-        Column(horizontalAlignment = if (msg.isOutgoing) Alignment.End else Alignment.Start) {
+        if (abs(swipeOffset.value) > 8f) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Reply,
+                contentDescription = null,
+                tint = BlikPalette.TurquoisePrimary,
+                modifier = Modifier
+                    .align(if (msg.isOutgoing) Alignment.CenterEnd else Alignment.CenterStart)
+                    .padding(horizontal = 10.dp)
+                    .size(20.dp),
+            )
+        }
+
+        Column(
+            horizontalAlignment = if (msg.isOutgoing) Alignment.End else Alignment.Start,
+            modifier = Modifier.offset { IntOffset(swipeOffset.value.roundToInt(), 0) },
+        ) {
             Surface(
                 modifier = Modifier
                     .widthIn(max = 304.dp)
@@ -974,6 +1407,8 @@ private fun MessageBubbleRow(
                                 "file" -> onOpenFile()
                                 "location" -> onOpenLocation()
                                 "contact" -> onOpenContact()
+                                "game" -> if (msg.effectType == "confetti") onTriggerConfetti()
+                                else -> if (msg.effectType == "confetti") onTriggerConfetti()
                             }
                         },
                         onDoubleClick = {
@@ -1085,6 +1520,7 @@ private fun MessageBubbleRow(
                                             shape = RoundedCornerShape(BlikRadius.sm),
                                             color = if (opt.selectedByMe) BlikPalette.TurquoisePrimary.copy(alpha = 0.28f)
                                             else MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -1118,7 +1554,18 @@ private fun MessageBubbleRow(
                             }
                         }
 
-                        else -> Text(msg.plaintextPreview, style = MaterialTheme.typography.bodyLarge, color = textColor)
+                        else -> RichMessageText(
+                            text = msg.plaintextPreview,
+                            textColor = textColor,
+                            onDoubleTap = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onDoubleTapBlink()
+                            },
+                            onLongPress = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showMenu = true
+                            },
+                        )
                     }
 
                     Spacer(Modifier.height(4.dp))
@@ -1127,6 +1574,21 @@ private fun MessageBubbleRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        if (msg.effectType == "confetti") {
+                            Text(
+                                text = "🎉",
+                                fontSize = 11.sp,
+                                modifier = Modifier.clickable(onClick = onTriggerConfetti),
+                            )
+                        }
+                        if (msg.isSilent) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsOff,
+                                contentDescription = stringResource(R.string.chats_silent_label),
+                                tint = metaColor,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
                         if (msg.isEdited) {
                             Text(
                                 text = stringResource(R.string.chats_edited),
@@ -1159,22 +1621,62 @@ private fun MessageBubbleRow(
                 }
             }
 
-            if (msg.blinkCount > 0) {
-                Surface(
-                    shape = RoundedCornerShape(BlikRadius.pill),
-                    color = BlikPalette.TurquoisePrimary.copy(alpha = 0.18f),
-                    modifier = Modifier.padding(top = 3.dp),
+            if (msg.blinkCount > 0 || reactionsMap.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(
-                        text = "⚡ ${msg.blinkCount}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = BlikPalette.TurquoisePrimary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
+                    if (msg.blinkCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(BlikRadius.pill),
+                            color = BlikPalette.TurquoisePrimary.copy(alpha = 0.18f),
+                            contentColor = BlikPalette.TurquoisePrimary,
+                            modifier = Modifier.clickable(onClick = onDoubleTapBlink),
+                        ) {
+                            Text(
+                                text = "⚡ ${msg.blinkCount}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = BlikPalette.TurquoisePrimary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    reactionsMap.forEach { (emoji, count) ->
+                        Surface(
+                            shape = RoundedCornerShape(BlikRadius.pill),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.clickable { onToggleReaction(emoji) },
+                        ) {
+                            Text(
+                                text = "$emoji $count",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
             }
 
             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf("🩵", "👍", "🔥", "❤️", "😂", "😮", "🎉").forEach { em ->
+                        Text(
+                            text = em,
+                            fontSize = 22.sp,
+                            modifier = Modifier.clickable {
+                                onToggleReaction(em)
+                                showMenu = false
+                            },
+                        )
+                    }
+                }
+                HorizontalDivider()
                 DropdownMenuItem(text = { Text("Blink ⚡") }, onClick = { onDoubleTapBlink(); showMenu = false })
                 DropdownMenuItem(
                     text = { Text("Reply") },
@@ -1209,6 +1711,44 @@ private fun MessageBubbleRow(
                     onClick = { onDelete(); showMenu = false },
                 )
             }
+        }
+    }
+}
+
+private fun isSameCalendarDay(epochA: Long, epochB: Long): Boolean {
+    val calA = Calendar.getInstance().apply { timeInMillis = epochA }
+    val calB = Calendar.getInstance().apply { timeInMillis = epochB }
+    return calA.get(Calendar.YEAR) == calB.get(Calendar.YEAR) &&
+        calA.get(Calendar.DAY_OF_YEAR) == calB.get(Calendar.DAY_OF_YEAR)
+}
+
+@Composable
+private fun DayDividerPill(epochMs: Long) {
+    val label = remember(epochMs) {
+        val now = System.currentTimeMillis()
+        when {
+            isSameCalendarDay(epochMs, now) -> if (Locale.getDefault().language == "ru") "Сегодня" else "Today"
+            isSameCalendarDay(epochMs, now - 86_400_000L) -> if (Locale.getDefault().language == "ru") "Вчера" else "Yesterday"
+            else -> SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(epochMs))
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(BlikRadius.pill),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
         }
     }
 }

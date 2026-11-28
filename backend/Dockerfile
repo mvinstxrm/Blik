@@ -5,10 +5,9 @@ WORKDIR /src
 RUN apk add --no-cache git ca-certificates
 
 COPY go.mod ./
-RUN go mod download || true
-
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/blik-server ./cmd/blik-server
+RUN go mod tidy && go mod download && \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/blik-server ./cmd/blik-server
 
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata && \

@@ -298,6 +298,7 @@ private fun BlikRootNavHost(
         if (isRooted) {
             Surface(
                 color = BlikPalette.WarningAmber.copy(alpha = 0.16f),
+                contentColor = BlikPalette.WarningAmber,
                 modifier = Modifier.fillMaxWidth().statusBarsPadding(),
             ) {
                 Text(
@@ -581,6 +582,7 @@ private fun FloatingPillBottomBar(
             ),
         shape = RoundedCornerShape(BlikRadius.xl),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 8.dp,
     ) {
         Row(
@@ -655,6 +657,7 @@ private fun BiometricLockGate(onRequestAuth: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
     ) {
         Column(
             modifier = Modifier.fillMaxSize().padding(32.dp),

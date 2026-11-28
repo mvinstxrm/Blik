@@ -50,7 +50,8 @@ data class AuthUiState(
     val bidChecking: Boolean = false,
     val bidAvailable: Boolean? = null,
     val isLoading: Boolean = false,
-    val isStandaloneHintVisible: Boolean = true,
+    val smsPreviewCode: String? = null,
+    val smsSentViaRemote: Boolean = false,
 )
 
 private fun defaultRuCountry(): CountryEntry = CountryEntry("RU", "Russia", 7, "🇷🇺")
@@ -66,6 +67,8 @@ class AuthViewModel(
 
     val countries: List<CountryEntry> by lazy { buildCountryList() }
 
+    val autofillCodes = authRepository.autofillCodes
+
     private var resendJob: Job? = null
     private var bidCheckJob: Job? = null
 
@@ -77,6 +80,18 @@ class AuthViewModel(
                     selectedLanguage = prefs.language,
                     step = if (prefs.languageSelected) OnboardingStep.PHONE else OnboardingStep.LANGUAGE,
                 )
+            }
+        }
+        viewModelScope.launch {
+            authRepository.smsDeliveryEvents.collect { event ->
+                if (event != null) {
+                    _uiState.update {
+                        it.copy(
+                            smsPreviewCode = event.code,
+                            smsSentViaRemote = event.viaRemoteServer,
+                        )
+                    }
+                }
             }
         }
     }
@@ -189,13 +204,13 @@ class AuthViewModel(
                         _uiState.update { it.copy(step = OnboardingStep.PROFILE) }
                     }
                 }
-                .onFailure {
+                .onFailure { err ->
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             otpDigits = "",
                             otpErrorShakeTrigger = it.otpErrorShakeTrigger + 1,
-                            otpErrorMessage = "Invalid code. Please try again.",
+                            otpErrorMessage = err.message ?: "Invalid code. Please try again.",
                         )
                     }
                 }

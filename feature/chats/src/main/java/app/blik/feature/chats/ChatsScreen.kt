@@ -41,6 +41,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -89,8 +91,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -127,6 +132,8 @@ fun ChatsScreen(
     val archivedChats by viewModel.archivedChats.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val activeFilter by viewModel.chatFilter.collectAsStateWithLifecycle()
+    val unreadChatsCount by viewModel.unreadChatsCount.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val moments by viewModel.moments.collectAsStateWithLifecycle()
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
@@ -155,7 +162,7 @@ fun ChatsScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 108.dp),
             ) {
-                // Header with Blik wordmark (Panic Triple-Tap) + Silent Hours Moon + New Chat
+                // Header with Blik wordmark (Panic Triple-Tap) + Silent Hours Moon + Saved + New Chat
                 item {
                     Row(
                         modifier = Modifier
@@ -173,6 +180,7 @@ fun ChatsScreen(
                                 Surface(
                                     shape = RoundedCornerShape(BlikRadius.pill),
                                     color = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
+                                    contentColor = BlikPalette.TurquoisePrimary,
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -188,7 +196,22 @@ fun ChatsScreen(
                                         Text("DND", style = MaterialTheme.typography.bodySmall, color = BlikPalette.TurquoisePrimary)
                                     }
                                 }
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        val savedId = viewModel.openSavedMessages()
+                                        onOpenChat(savedId)
+                                    }
+                                },
+                                modifier = Modifier.testTag("saved_messages_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bookmark,
+                                    contentDescription = stringResource(R.string.chats_saved_messages),
+                                    tint = BlikPalette.TurquoisePrimary,
+                                )
                             }
                             IconButton(
                                 onClick = { showNewChatSheet = true },
@@ -219,17 +242,74 @@ fun ChatsScreen(
                                 .fillMaxWidth()
                                 .onFocusChanged { searchFocused = it.isFocused }
                                 .testTag("chats_search_input"),
-                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { viewModel.onSearchChanged("") }) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "Clear search",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            },
                             placeholder = { Text(stringResource(R.string.chats_search_hint)) },
                             singleLine = true,
                             shape = RoundedCornerShape(BlikRadius.pill),
                             colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                                 focusedBorderColor = BlikPalette.TurquoisePrimary,
                                 unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                                 focusedContainerColor = MaterialTheme.colorScheme.surface,
                                 unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                cursorColor = BlikPalette.TurquoisePrimary,
                             ),
                         )
+                    }
+                }
+
+                // Chat folder filter pills
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val unreadLabel = if (unreadChatsCount > 0) {
+                            "${context.getString(R.string.chats_filter_unread)} ($unreadChatsCount)"
+                        } else {
+                            context.getString(R.string.chats_filter_unread)
+                        }
+                        val filters = listOf(
+                            ChatFilter.ALL to context.getString(R.string.chats_filter_all),
+                            ChatFilter.UNREAD to unreadLabel,
+                            ChatFilter.CHANNELS to context.getString(R.string.chats_filter_channels),
+                        )
+                        items(filters, key = { it.first.name }) { (filter, label) ->
+                            val selected = activeFilter == filter
+                            Surface(
+                                modifier = Modifier
+                                    .testTag("chat_filter_${filter.name.lowercase()}")
+                                    .blikSpringClickable { viewModel.setChatFilter(filter) },
+                                shape = RoundedCornerShape(BlikRadius.pill),
+                                color = if (selected) BlikPalette.TurquoisePrimary else MaterialTheme.colorScheme.surface,
+                                contentColor = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -262,6 +342,7 @@ fun ChatsScreen(
                                 .clickable { showArchived = !showArchived },
                             shape = RoundedCornerShape(BlikRadius.md),
                             color = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -272,6 +353,7 @@ fun ChatsScreen(
                                 Text(
                                     text = stringResource(R.string.chats_archived_header, archivedChats.size),
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f),
                                 )
                                 Icon(
@@ -365,6 +447,7 @@ fun ChatsScreen(
             Surface(
                 shape = RoundedCornerShape(BlikRadius.lg),
                 color = BlikPalette.DangerRed,
+                contentColor = Color.White,
                 shadowElevation = 12.dp,
             ) {
                 Row(
@@ -410,6 +493,12 @@ fun ChatsScreen(
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(BlikRadius.pill),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        focusedBorderColor = BlikPalette.TurquoisePrimary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(12.dp))
@@ -445,6 +534,7 @@ fun ChatsScreen(
                                     },
                                 shape = RoundedCornerShape(BlikRadius.md),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -458,7 +548,11 @@ fun ChatsScreen(
                                     )
                                     Spacer(Modifier.width(12.dp))
                                     Column {
-                                        Text(contact.nickname, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
+                                        Text(
+                                            text = contact.nickname,
+                                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
                                         val handle = contact.bID.ifBlank { contact.phoneNumber.orEmpty() }
                                         if (handle.isNotBlank()) {
                                             Text(handle, style = MaterialTheme.typography.bodySmall, color = BlikPalette.TurquoisePrimary)
@@ -625,7 +719,12 @@ private fun BMomentsStrip(
                     Icon(Icons.Rounded.Add, contentDescription = "Add B-Moment", tint = BlikPalette.TurquoisePrimary)
                 }
                 Spacer(Modifier.height(4.dp))
-                Text("B-Moment", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Text(
+                    "B-Moment",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                )
             }
         }
         items(moments, key = { it.id }) { m ->
@@ -651,6 +750,7 @@ private fun BMomentsStrip(
                 Text(
                     text = m.authorName.substringBefore(" "),
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -728,14 +828,31 @@ private fun ChatRowItem(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = chat.lastMessagePreview,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+                if (chat.draftText.isNotBlank()) {
+                    val draftPrefix = stringResource(R.string.chats_draft_prefix)
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(color = BlikPalette.TurquoisePrimary, fontWeight = FontWeight.SemiBold)) {
+                                append("$draftPrefix ")
+                            }
+                            append(chat.draftText)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Text(
+                        text = chat.lastMessagePreview,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (chat.isPinned) {
                         Icon(
@@ -868,6 +985,12 @@ private fun CreateMomentDialog(
                     value = caption,
                     onValueChange = { caption = it.take(140) },
                     label = { Text("Encrypted story caption") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        focusedBorderColor = BlikPalette.TurquoisePrimary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                    ),
                 )
                 TextButton(
                     onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },

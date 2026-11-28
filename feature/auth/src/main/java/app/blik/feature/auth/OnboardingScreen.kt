@@ -1,9 +1,13 @@
 package app.blik.feature.auth
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -70,6 +74,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +82,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -86,6 +92,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.blik.core.data.AvatarStorage
 import app.blik.core.ui.R
 import app.blik.core.ui.components.BlikLanguage
 import app.blik.core.ui.components.BlikLogoMark
@@ -94,6 +101,7 @@ import app.blik.core.ui.components.blikSpringClickable
 import app.blik.core.ui.theme.BlikPalette
 import app.blik.core.ui.theme.BlikRadius
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
@@ -111,6 +119,7 @@ fun OnboardingFlow(
     Surface(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
     ) {
         Column(
             modifier = Modifier
@@ -178,7 +187,9 @@ fun OnboardingFlow(
                         shakeTrigger = state.otpErrorShakeTrigger,
                         resendSecondsLeft = state.resendSecondsLeft,
                         isLoading = state.isLoading,
-                        showDemoHint = state.isStandaloneHintVisible,
+                        smsPreviewCode = state.smsPreviewCode,
+                        smsSentViaRemote = state.smsSentViaRemote,
+                        autofillCodes = viewModel.autofillCodes,
                         onOtpChanged = { viewModel.onOtpChanged(it, onAuthenticated) },
                         onResend = viewModel::resendOtp,
                     )
@@ -253,6 +264,7 @@ private fun LanguageStep(
                         } else {
                             MaterialTheme.colorScheme.surface
                         },
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         border = androidx.compose.foundation.BorderStroke(
                             width = if (isSelected) 1.5.dp else 1.dp,
                             color = if (isSelected) BlikPalette.TurquoisePrimary else MaterialTheme.colorScheme.outline,
@@ -332,7 +344,13 @@ private fun PhoneStep(
     onDigitsChanged: (String) -> Unit,
     onSubmit: () -> Unit,
 ) {
+    val context = LocalContext.current
     var showCountrySheet by remember { mutableStateOf(false) }
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        onSubmit()
+    }
 
     Column(
         modifier = Modifier
@@ -374,6 +392,7 @@ private fun PhoneStep(
                     .blikSpringClickable { showCountrySheet = true },
                 shape = RoundedCornerShape(BlikRadius.md),
                 color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             ) {
                 Row(
@@ -385,6 +404,7 @@ private fun PhoneStep(
                     Text(
                         text = "+${country.dialCode}",
                         style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
                     )
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -405,6 +425,8 @@ private fun PhoneStep(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                 shape = RoundedCornerShape(BlikRadius.md),
                 colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                     focusedBorderColor = BlikPalette.TurquoisePrimary,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                     cursorColor = BlikPalette.TurquoisePrimary,
@@ -424,7 +446,16 @@ private fun PhoneStep(
         Spacer(Modifier.weight(1f))
 
         Button(
-            onClick = onSubmit,
+            onClick = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    onSubmit()
+                }
+            },
             enabled = isValid && !isLoading,
             modifier = Modifier
                 .fillMaxWidth()
@@ -465,10 +496,34 @@ private fun PhoneStep(
                     value = search,
                     onValueChange = { search = it },
                     modifier = Modifier.fillMaxWidth(),
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    trailingIcon = {
+                        if (search.isNotEmpty()) {
+                            IconButton(onClick = { search = "" }) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Clear",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    },
                     placeholder = { Text(stringResource(R.string.onboarding_search_country)) },
                     singleLine = true,
                     shape = RoundedCornerShape(BlikRadius.pill),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        focusedBorderColor = BlikPalette.TurquoisePrimary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        cursorColor = BlikPalette.TurquoisePrimary,
+                    ),
                 )
                 Spacer(Modifier.height(12.dp))
                 LazyColumn(
@@ -511,10 +566,18 @@ private fun OtpStep(
     shakeTrigger: Int,
     resendSecondsLeft: Int,
     isLoading: Boolean,
-    showDemoHint: Boolean,
+    smsPreviewCode: String?,
+    smsSentViaRemote: Boolean,
+    autofillCodes: kotlinx.coroutines.flow.Flow<String>,
     onOtpChanged: (String) -> Unit,
     onResend: () -> Unit,
 ) {
+    LaunchedEffect(Unit) {
+        autofillCodes.collect { code ->
+            onOtpChanged(code)
+        }
+    }
+
     val shakeOffset = remember { Animatable(0f) }
     LaunchedEffect(shakeTrigger) {
         if (shakeTrigger > 0) {
@@ -615,18 +678,51 @@ private fun OtpStep(
             )
         }
 
-        if (showDemoHint) {
+        if (smsSentViaRemote) {
             Spacer(Modifier.height(16.dp))
             Surface(
-                shape = RoundedCornerShape(BlikRadius.sm),
-                color = BlikPalette.TurquoisePrimary.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(BlikRadius.md),
+                color = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
+                contentColor = BlikPalette.TurquoisePrimary,
             ) {
                 Text(
-                    text = "Local SMS Gateway active: code 482910 (or connect backend via Docker Compose)",
+                    text = stringResource(R.string.sms_banner_remote, phone),
                     style = MaterialTheme.typography.bodySmall,
                     color = BlikPalette.TurquoisePrimary,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 )
+            }
+        } else if (!smsPreviewCode.isNullOrBlank()) {
+            Spacer(Modifier.height(16.dp))
+            Surface(
+                shape = RoundedCornerShape(BlikRadius.md),
+                color = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.sms_banner_local, smsPreviewCode),
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = BlikPalette.TurquoisePrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    TextButton(
+                        onClick = { onOtpChanged(smsPreviewCode) },
+                        modifier = Modifier.testTag("sms_autofill_banner_button"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sms_action_autofill),
+                            color = BlikPalette.TurquoisePrimary,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
             }
         }
 
@@ -662,10 +758,17 @@ private fun ProfileSetupStep(
     onAvatarPicked: (String?) -> Unit,
     onNext: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
-        if (uri != null) onAvatarPicked(uri.toString())
+        if (uri != null) {
+            scope.launch {
+                val persisted = AvatarStorage.persistAvatarUri(context, uri)
+                onAvatarPicked(persisted ?: uri.toString())
+            }
+        }
     }
 
     Column(
@@ -747,7 +850,10 @@ private fun ProfileSetupStep(
             },
             shape = RoundedCornerShape(BlikRadius.md),
             colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                 focusedBorderColor = BlikPalette.TurquoisePrimary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                 focusedLabelColor = BlikPalette.TurquoisePrimary,
                 cursorColor = BlikPalette.TurquoisePrimary,
             ),
@@ -805,6 +911,7 @@ private fun BidSetupStep(
         Surface(
             shape = RoundedCornerShape(BlikRadius.md),
             color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             border = androidx.compose.foundation.BorderStroke(
                 1.5.dp,
                 when {
@@ -823,6 +930,7 @@ private fun BidSetupStep(
                 Surface(
                     shape = RoundedCornerShape(BlikRadius.sm),
                     color = BlikPalette.TurquoisePrimary.copy(alpha = 0.16f),
+                    contentColor = BlikPalette.TurquoisePrimary,
                 ) {
                     Text(
                         text = "bID_",

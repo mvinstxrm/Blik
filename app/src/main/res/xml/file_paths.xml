@@ -6,4 +6,5 @@
     <files-path name="round_videos" path="round_videos/" />
     <files-path name="chat_media" path="media/" />
     <files-path name="chat_files" path="files/" />
+    <files-path name="avatars" path="avatars/" />
 </paths>

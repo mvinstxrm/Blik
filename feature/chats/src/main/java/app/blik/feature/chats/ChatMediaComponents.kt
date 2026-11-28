@@ -1,6 +1,11 @@
 package app.blik.feature.chats
 
 import android.widget.Toast
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -166,6 +171,7 @@ internal fun VideoMessageContent(
             Surface(
                 shape = RoundedCornerShape(BlikRadius.pill),
                 color = Color.Black.copy(alpha = 0.65f),
+                contentColor = Color.White,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(8.dp),
@@ -293,6 +299,7 @@ internal fun RoundVideoBubbleContent(
             Surface(
                 shape = RoundedCornerShape(BlikRadius.pill),
                 color = Color.Black.copy(alpha = 0.6f),
+                contentColor = Color.White,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 10.dp),
@@ -456,6 +463,7 @@ internal fun VoiceBubbleContent(
                     },
                     shape = RoundedCornerShape(BlikRadius.pill),
                     color = BlikPalette.TurquoisePrimary.copy(alpha = 0.22f),
+                    contentColor = BlikPalette.TurquoisePrimary,
                 ) {
                     Text(
                         text = "${speed}x",
@@ -635,6 +643,18 @@ internal fun FileBubbleContent(
 
 @Composable
 internal fun GifBubbleContent(msg: MessageEntity) {
+    val transition = rememberInfiniteTransition(label = "gifBubble")
+    val shimmer by transition.animateFloat(
+        initialValue = 0.2f,
+        targetValue = 0.65f,
+        animationSpec = infiniteRepeatable(tween(1200), RepeatMode.Reverse),
+        label = "gifShimmer",
+    )
+    val loadableUrl = msg.mediaUri?.takeIf {
+        it.startsWith("http", ignoreCase = true) &&
+            (it.endsWith(".gif", true) || it.endsWith(".webp", true) || it.endsWith(".png", true) || it.endsWith(".jpg", true))
+    }
+
     Box(
         modifier = Modifier
             .width(220.dp)
@@ -642,14 +662,14 @@ internal fun GifBubbleContent(msg: MessageEntity) {
             .clip(RoundedCornerShape(12.dp))
             .background(
                 Brush.linearGradient(
-                    listOf(Color(0xFF0A2422), BlikPalette.TurquoiseDeep.copy(alpha = 0.55f)),
+                    listOf(Color(0xFF061B19), BlikPalette.TurquoiseDeep.copy(alpha = shimmer)),
                 ),
             ),
         contentAlignment = Alignment.Center,
     ) {
-        if (!msg.mediaUri.isNullOrBlank()) {
+        if (loadableUrl != null) {
             AsyncImage(
-                model = msg.mediaUri,
+                model = loadableUrl,
                 contentDescription = msg.plaintextPreview,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -664,6 +684,7 @@ internal fun GifBubbleContent(msg: MessageEntity) {
         Surface(
             shape = RoundedCornerShape(6.dp),
             color = Color.Black.copy(alpha = 0.65f),
+            contentColor = BlikPalette.TurquoisePrimary,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(8.dp),
@@ -907,6 +928,7 @@ internal fun ChatInfoBottomSheet(
                                     Surface(
                                         shape = RoundedCornerShape(BlikRadius.md),
                                         color = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.fillMaxWidth().clickable {
                                             MediaStorageHelper.openWithSystem(context, m.mediaUri, m.mimeType)
                                         },
@@ -914,8 +936,8 @@ internal fun ChatInfoBottomSheet(
                                         Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = BlikPalette.TurquoisePrimary)
                                             Spacer(Modifier.width(10.dp))
-                                            Text(m.fileName ?: m.plaintextPreview, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(MediaStorageHelper.formatDuration(m.durationMs), style = MaterialTheme.typography.bodySmall)
+                                            Text(m.fileName ?: m.plaintextPreview, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(MediaStorageHelper.formatDuration(m.durationMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                 }
@@ -931,6 +953,7 @@ internal fun ChatInfoBottomSheet(
                                     Surface(
                                         shape = RoundedCornerShape(BlikRadius.md),
                                         color = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.fillMaxWidth().clickable {
                                             MediaStorageHelper.openWithSystem(context, m.mediaUri, m.mimeType)
                                         },
@@ -938,8 +961,8 @@ internal fun ChatInfoBottomSheet(
                                         Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Icon(Icons.Rounded.InsertDriveFile, contentDescription = null, tint = BlikPalette.TurquoisePrimary)
                                             Spacer(Modifier.width(10.dp))
-                                            Text(m.fileName ?: m.plaintextPreview, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(MediaStorageHelper.formatBytes(m.fileSizeBytes), style = MaterialTheme.typography.bodySmall)
+                                            Text(m.fileName ?: m.plaintextPreview, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(MediaStorageHelper.formatBytes(m.fileSizeBytes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                 }
@@ -986,6 +1009,7 @@ internal fun ForwardMessageDialog(
                         Surface(
                             shape = RoundedCornerShape(BlikRadius.md),
                             color = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.fillMaxWidth().clickable { onSelectChat(c) },
                         ) {
                             Row(
@@ -995,7 +1019,7 @@ internal fun ForwardMessageDialog(
                                 BlikAvatar(name = c.peerName, avatarUrl = c.peerAvatarUrl, size = 38.dp, isVerified = c.isVerified)
                                 Spacer(Modifier.width(10.dp))
                                 Column {
-                                    Text(c.peerName, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
+                                    Text(c.peerName, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurface)
                                     Text(c.peerBid, style = MaterialTheme.typography.bodySmall, color = BlikPalette.TurquoisePrimary)
                                 }
                             }

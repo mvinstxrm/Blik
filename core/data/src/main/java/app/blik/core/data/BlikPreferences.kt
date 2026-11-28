@@ -47,6 +47,7 @@ data class BlikUserPreferences(
     val userBid: String = "",
     val userNickname: String = "",
     val userAvatarUrl: String? = null,
+    val userStatus: String = "",
     val userPhone: String = "",
     val memberSinceEpochMs: Long = 0L,
     val bCardShares: Int = 0,
@@ -95,6 +96,7 @@ class BlikPreferencesStore(private val context: Context) {
             userBid = p[KEY_USER_BID] ?: "",
             userNickname = p[KEY_USER_NICKNAME] ?: "",
             userAvatarUrl = p[KEY_USER_AVATAR],
+            userStatus = p[KEY_USER_STATUS] ?: "",
             userPhone = p[KEY_USER_PHONE] ?: "",
             memberSinceEpochMs = p[KEY_MEMBER_SINCE] ?: 0L,
             bCardShares = p[KEY_BCARD_SHARES] ?: 0,
@@ -200,10 +202,15 @@ class BlikPreferencesStore(private val context: Context) {
         }
     }
 
-    suspend fun updateProfile(nickname: String? = null, avatarUrl: String? = null) {
+    suspend fun updateProfile(
+        nickname: String? = null,
+        avatarUrl: String? = null,
+        status: String? = null,
+    ) {
         ds.edit {
             if (nickname != null) it[KEY_USER_NICKNAME] = nickname
             if (avatarUrl != null) it[KEY_USER_AVATAR] = avatarUrl
+            if (status != null) it[KEY_USER_STATUS] = status
         }
     }
 
@@ -248,6 +255,7 @@ class BlikPreferencesStore(private val context: Context) {
         private val KEY_USER_BID = stringPreferencesKey("user_bid")
         private val KEY_USER_NICKNAME = stringPreferencesKey("user_nickname")
         private val KEY_USER_AVATAR = stringPreferencesKey("user_avatar")
+        private val KEY_USER_STATUS = stringPreferencesKey("user_status")
         private val KEY_USER_PHONE = stringPreferencesKey("user_phone")
         private val KEY_MEMBER_SINCE = longPreferencesKey("member_since")
         private val KEY_BCARD_SHARES = intPreferencesKey("bcard_shares")

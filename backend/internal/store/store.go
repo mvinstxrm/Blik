@@ -496,7 +496,9 @@ func (p *PostgresStore) IsBidAvailable(ctx context.Context, bid string) bool {
 		return false
 	}
 	var exists bool
-	_ = p.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE LOWER(bid) = LOWER($1))`, norm).Scan(&exists)
+	if err := p.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE LOWER(bid) = LOWER($1))`, norm).Scan(&exists); err != nil {
+		return p.fallback.IsBidAvailable(ctx, bid)
+	}
 	return !exists
 }
 

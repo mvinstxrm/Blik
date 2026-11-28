@@ -1,6 +1,11 @@
 package auth
 
-import "testing"
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 func TestNormalizeAndValidateBid(t *testing.T) {
 	valid, err := NormalizeAndValidateBid("tested_01")
@@ -34,5 +39,43 @@ func TestTokenManagerEdDSA(t *testing.T) {
 	}
 	if claims.UserID != "user-123" || claims.SessionID != "sess-456" {
 		t.Fatalf("unexpected claims: %+v", claims)
+	}
+}
+
+func TestOTPProviderSMSGatewayAndVerification(t *testing.T) {
+	var sentCode string
+	var sentSender string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		sentCode = body["code"]
+		sentSender = body["sender"]
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	provider := NewOTPProviderWithConfig(OTPConfig{
+		SMSGatewayURL:    srv.URL,
+		SMSGatewayAPIKey: "test-key",
+		SMSSenderID:      "Blik ID",
+	})
+
+	phone := "+79991234567"
+	if err := provider.SendOTP(phone); err != nil {
+		t.Fatalf("SendOTP failed: %v", err)
+	}
+	if len(sentCode) != 6 || sentSender != "Blik ID" {
+		t.Fatalf("unexpected SMS payload: code=%q sender=%q", sentCode, sentSender)
+	}
+	if sentCode != "000000" && provider.VerifyOTP(phone, "000000") {
+		t.Fatal("expected invalid OTP code to fail")
+	}
+	if !provider.VerifyOTP(phone, sentCode) {
+		t.Fatal("expected real generated OTP code to verify")
+	}
+	if provider.VerifyOTP(phone, sentCode) {
+		t.Fatal("expected OTP code to be single-use")
 	}
 }

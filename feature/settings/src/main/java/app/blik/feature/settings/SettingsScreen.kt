@@ -59,8 +59,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -89,6 +91,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.os.LocaleListCompat
@@ -286,6 +290,7 @@ fun SettingsScreen(
             Text(
                 text = stringResource(R.string.nav_settings),
                 style = MaterialTheme.typography.displayLarge,
+                color = MaterialTheme.colorScheme.onBackground,
             )
         }
 
@@ -443,6 +448,7 @@ fun SettingsScreen(
                                         .blikSpringClickable { viewModel.setLanguage(lang) },
                                     shape = RoundedCornerShape(BlikRadius.sm),
                                     color = if (selected) BlikPalette.TurquoisePrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
                                     border = androidx.compose.foundation.BorderStroke(
                                         1.dp,
                                         if (selected) BlikPalette.TurquoisePrimary else Color.Transparent,
@@ -478,6 +484,7 @@ fun SettingsScreen(
                         .blikSpringClickable { showSafetyDialog = true },
                     shape = RoundedCornerShape(BlikRadius.sm),
                     color = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -508,6 +515,7 @@ fun SettingsScreen(
                                 .blikSpringClickable { viewModel.setDisappearing(sec) },
                             shape = RoundedCornerShape(BlikRadius.pill),
                             color = if (active) BlikPalette.TurquoisePrimary else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (active) Color.Black else MaterialTheme.colorScheme.onSurface,
                         ) {
                             Box(
                                 modifier = Modifier.padding(vertical = 8.dp),
@@ -751,6 +759,15 @@ fun SettingsScreen(
                     onValueChange = { pwd = it },
                     label = { Text("Password (min 4 chars)") },
                     singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        focusedBorderColor = BlikPalette.TurquoisePrimary,
+                        focusedLabelColor = BlikPalette.TurquoisePrimary,
+                        cursorColor = BlikPalette.TurquoisePrimary,
+                    ),
                 )
             },
             confirmButton = {
@@ -831,6 +848,7 @@ private fun SettingsAccordion(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(BlikRadius.lg),
         color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -989,6 +1007,7 @@ private fun HoldToPanicWipeButton(onTriggered: () -> Unit) {
             },
         shape = RoundedCornerShape(BlikRadius.md),
         color = BlikPalette.DangerRed.copy(alpha = 0.14f),
+        contentColor = BlikPalette.DangerRed,
         border = androidx.compose.foundation.BorderStroke(1.dp, BlikPalette.DangerRed),
     ) {
         Row(

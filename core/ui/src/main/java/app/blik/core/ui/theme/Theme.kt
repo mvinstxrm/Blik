@@ -4,6 +4,7 @@ import android.app.Activity
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -43,9 +44,9 @@ val LocalBlikColors = staticCompositionLocalOf {
         incomingBubble = BlikPalette.IncomingBubbleDark,
         onOutgoingBubble = Color.White,
         onIncomingBubble = Color.White,
-        outgoingMeta = Color.White.copy(alpha = 0.72f),
+        outgoingMeta = Color.White.copy(alpha = 0.76f),
         incomingMeta = Color(0xFF9EA5AE),
-        outgoingReplyBg = Color.White.copy(alpha = 0.14f),
+        outgoingReplyBg = Color.White.copy(alpha = 0.16f),
         incomingReplyBg = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
         divider = BlikPalette.DarkDivider,
         muted = BlikPalette.MutedGray,
@@ -127,14 +128,22 @@ fun BlikTheme(
             onSurface = onBackground,
             surfaceVariant = surfaceVariant,
             onSurfaceVariant = BlikPalette.MutedGray,
+            surfaceContainerLowest = BlikPalette.DarkBackground,
+            surfaceContainerLow = BlikPalette.DarkSurface,
+            surfaceContainer = BlikPalette.DarkSurfaceElevated,
+            surfaceContainerHigh = Color(0xFF1C1D21),
+            surfaceContainerHighest = Color(0xFF24262B),
+            inverseSurface = Color(0xFFF2F4F5),
+            inverseOnSurface = Color(0xFF0A0A0A),
             outline = outline,
+            outlineVariant = BlikPalette.DarkDivider,
             error = BlikPalette.DangerRed,
             onError = Color.White,
         )
     } else {
         lightColorScheme(
             primary = BlikPalette.TurquoisePrimary,
-            onPrimary = Color.White,
+            onPrimary = Color.Black,
             primaryContainer = BlikPalette.OutgoingBubbleLight,
             onPrimaryContainer = Color.White,
             secondary = BlikPalette.TurquoiseActive,
@@ -145,7 +154,15 @@ fun BlikTheme(
             onSurface = onBackground,
             surfaceVariant = surfaceVariant,
             onSurfaceVariant = Color(0xFF636E75),
+            surfaceContainerLowest = BlikPalette.LightBackground,
+            surfaceContainerLow = BlikPalette.LightSurface,
+            surfaceContainer = BlikPalette.LightSurfaceElevated,
+            surfaceContainerHigh = Color(0xFFE7E8EC),
+            surfaceContainerHighest = Color(0xFFDFDFE5),
+            inverseSurface = Color(0xFF141416),
+            inverseOnSurface = Color.White,
             outline = outline,
+            outlineVariant = BlikPalette.LightDivider,
             error = BlikPalette.DangerRed,
             onError = Color.White,
         )
@@ -153,8 +170,8 @@ fun BlikTheme(
 
     val onOutgoing = Color.White
     val onIncoming = if (darkTheme) Color.White else Color(0xFF11181C)
-    val outgoingMeta = Color.White.copy(alpha = 0.76f)
-    val incomingMeta = if (darkTheme) Color(0xFF9EA5AE) else Color(0xFF636E75)
+    val outgoingMeta = Color.White.copy(alpha = 0.78f)
+    val incomingMeta = if (darkTheme) Color(0xFFAAB2BC) else Color(0xFF636E75)
 
     val extendedColors = BlikExtendedColors(
         isDark = darkTheme,
@@ -187,12 +204,16 @@ fun BlikTheme(
         }
     }
 
-    CompositionLocalProvider(LocalBlikColors provides extendedColors) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography = blikTypography(fontScale),
-            shapes = BlikShapes,
-            content = content,
-        )
+    MaterialTheme(
+        colorScheme = colorScheme,
+        typography = blikTypography(fontScale),
+        shapes = BlikShapes,
+    ) {
+        CompositionLocalProvider(
+            LocalBlikColors provides extendedColors,
+            LocalContentColor provides colorScheme.onBackground,
+        ) {
+            content()
+        }
     }
 }

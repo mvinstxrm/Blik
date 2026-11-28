@@ -89,9 +89,45 @@
     <string name="settings_panic_wipe">Panic Wipe</string>
     <string name="settings_delete_account">Delete Account</string>
 
+    <!-- Onboarding SMS -->
+    <string name="sms_channel_name">Blik ID • SMS</string>
+    <string name="sms_channel_desc">Incoming verification SMS codes</string>
+    <string name="sms_notification_body">Your Blik ID verification code: %1$s. Do not share it with anyone.</string>
+    <string name="sms_action_autofill">Autofill</string>
+    <string name="sms_action_copy">Copy</string>
+    <string name="sms_banner_remote">SMS code sent to %1$s</string>
+    <string name="sms_banner_local">SMS from Blik ID • Code: %1$s</string>
+
+    <!-- Chats Extras -->
+    <string name="chats_saved_messages">Saved Messages</string>
+    <string name="chats_filter_all">All</string>
+    <string name="chats_filter_unread">Unread</string>
+    <string name="chats_filter_channels">Channels</string>
+    <string name="chats_draft_prefix">Draft:</string>
+    <string name="chats_silent_label">Silent</string>
+    <string name="chats_send_silent">Send silently</string>
+    <string name="chats_send_flash">Send as Flash (5s)</string>
+    <string name="chats_send_delay_10s">Schedule in 10s</string>
+    <string name="chats_send_delay_1m">Schedule in 1m</string>
+    <string name="chats_send_confetti">Send with Confetti</string>
+    <string name="chats_scheduled_banner">Scheduled messages: %1$d (tap to cancel next)</string>
+    <string name="chats_tab_emoji">Emoji</string>
+    <string name="chats_tab_stickers">Stickers</string>
+    <string name="chats_tab_games">Games</string>
+    <string name="chats_game_dice">Dice</string>
+    <string name="chats_game_coin">Coin</string>
+    <string name="chats_game_ball">8-Ball</string>
+    <string name="chats_game_darts">Darts</string>
+    <string name="chats_spoiler_hint">Tap to reveal spoiler</string>
+
+    <!-- People QR -->
+    <string name="people_scan_qr">Scan QR</string>
+    <string name="people_qr_hint">Point camera at a Blik B-Card QR code</string>
+
     <!-- Profile -->
     <string name="profile_copied">Copied</string>
     <string name="profile_share_bcard">Share my B-Card</string>
     <string name="profile_manage_devices">Manage devices</string>
     <string name="profile_logout">Log out</string>
+    <string name="profile_status_hint">Mood / Status</string>
 </resources>

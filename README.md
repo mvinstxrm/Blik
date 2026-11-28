@@ -27,7 +27,7 @@
   - **Blink Reactions:** Double-tap any bubble for a turquoise pulse wave.
   - **Flash View-Once:** 5-second circular countdown media auto-destruction.
   - **Panic Triple-Tap:** Triple-tap the Blik wordmark for a 3-second cancelable cryptographic wipe.
-  - **Blink Alerts & B-Moments:** Verified encrypted channel broadcasts and 24-hour stories.
+  - **Blik Alerts & B-Moments:** Verified encrypted channel broadcasts and 24-hour stories.
   - **4 Switchable App Icons & 10 Languages:** Live icon switching (`White`, `Black`, `Turquoise`, `Outline`) and instant in-app switching across EN, RU, DE, ES, FR, ZH, AR, TR, UK, and KK.
 
 ---
@@ -54,7 +54,7 @@ Verify checksums against `SHA256SUMS.txt` attached to every GitHub Release.
 
 ### Build From Source (Android)
 
-- **Requirements:** JDK 17, Android Studio Ladybug+, Android SDK 36 (`compileSdk = 36`, `minSdk = 26`).
+- **Requirements:** JDK 21, Android Studio Ladybug+, Android SDK 36.1 (`compileSdk = 36`, `minSdk = 26`).
 
 ```bash
 # Run unit tests

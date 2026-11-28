@@ -16,12 +16,16 @@ import app.blik.core.network.BlikWebSocketClient
 import app.blik.core.network.HybridMessageTransport
 import app.blik.core.network.MessageEnvelopeDto
 import app.blik.core.network.MessageTransport
+import app.blik.core.network.OtpAutofillBus
 import app.blik.core.network.RegisterRequest
+import app.blik.core.network.SmsOtpEvent
+import app.blik.core.ui.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,6 +35,7 @@ import java.time.Instant
 import java.util.UUID
 
 class AuthRepository(
+    private val appContext: Context,
     private val transport: MessageTransport,
     private val crypto: CryptoProvider,
     private val tokenStore: SecureTokenStore,
@@ -39,15 +44,24 @@ class AuthRepository(
     private val wsClient: BlikWebSocketClient,
 ) {
     val preferences: Flow<BlikUserPreferences> = prefs.preferences
+    val smsDeliveryEvents: StateFlow<SmsOtpEvent?> = transport.smsDeliveryEvents
+    val autofillCodes: Flow<String> = OtpAutofillBus.codes
 
     suspend fun requestOtp(phone: String): Result<Int> {
         val installId = tokenStore.getOrCreateInstallId()
-        return transport.requestOtp(phone, installId).map { it.retryAfterSeconds }
+        return transport.requestOtp(phone, installId).map { res ->
+            val event = transport.smsDeliveryEvents.value
+            if (event != null && !event.viaRemoteServer && !event.code.isNullOrBlank()) {
+                SmsOtpNotifier.showIncomingSmsNotification(appContext, event)
+            }
+            res.retryAfterSeconds
+        }
     }
 
     suspend fun verifyOtp(phone: String, code: String): Result<Boolean> {
         val installId = tokenStore.getOrCreateInstallId()
         return transport.verifyOtp(phone, code, installId).map { res ->
+            SmsOtpNotifier.cancel(appContext)
             tokenStore.putString("access_jwt", res.accessToken)
             tokenStore.putString("refresh_jwt", res.refreshToken)
             if (res.accountExists) {
@@ -112,6 +126,7 @@ class AuthRepository(
         // Remove any previously seeded demo contacts/moments so only real user contacts appear
         database.contactDao().deleteSeededFakeContacts()
         database.momentDao().deleteFakeMoments()
+        database.chatDao().migrateLegacyAlertsName()
 
         val alertsChatId = "chat_blink_alerts"
         val existingAlerts = database.chatDao().getChat(alertsChatId)
@@ -185,6 +200,7 @@ class AuthRepository(
 }
 
 class ChatRepository(
+    private val appContext: Context,
     private val database: BlikDatabase,
     private val crypto: CryptoProvider,
     private val transport: MessageTransport,
@@ -199,6 +215,16 @@ class ChatRepository(
     fun observeChat(chatId: String): Flow<ChatEntity?> = database.chatDao().observeChat(chatId)
     fun observeMessages(chatId: String): Flow<List<MessageEntity>> = database.messageDao().observeMessages(chatId)
     fun observeMoments(): Flow<List<MomentEntity>> = database.momentDao().observeActiveMoments(System.currentTimeMillis())
+
+    init {
+        scope.launch {
+            runCatching {
+                database.chatDao().migrateLegacyAlertsName()
+                database.contactDao().deleteSeededFakeContacts()
+                database.momentDao().deleteFakeMoments()
+            }
+        }
+    }
 
     fun attachRealtimeListener(wsClient: BlikWebSocketClient) {
         scope.launch {
@@ -288,6 +314,34 @@ class ChatRepository(
         return chatId
     }
 
+    suspend fun openOrCreateSavedMessages(): String {
+        val chatId = "chat_saved_messages"
+        val title = appContext.getString(R.string.chats_saved_messages)
+        val existing = database.chatDao().getChat(chatId)
+        if (existing == null) {
+            database.chatDao().upsert(
+                ChatEntity(
+                    id = chatId,
+                    peerId = "saved_self",
+                    peerBid = "bID_saved",
+                    peerName = title,
+                    isSystemChannel = false,
+                    isVerified = true,
+                    isPinned = true,
+                    lastMessagePreview = "Encrypted personal notes & media vault",
+                    lastMessageAtEpochMs = System.currentTimeMillis(),
+                ),
+            )
+        } else if (existing.peerName != title) {
+            database.chatDao().upsert(existing.copy(peerName = title))
+        }
+        return chatId
+    }
+
+    suspend fun saveDraft(chatId: String, draftText: String) {
+        database.chatDao().updateDraft(chatId, draftText.trim())
+    }
+
     suspend fun sendMessage(
         chatId: String,
         plaintext: String,
@@ -304,6 +358,8 @@ class ChatRepository(
         contactName: String? = null,
         replyTo: MessageEntity? = null,
         forceViewOnce: Boolean? = null,
+        isSilent: Boolean = false,
+        effectType: String? = null,
     ) {
         val chat = database.chatDao().getChat(chatId) ?: return
         val userPrefs = prefs.preferences.first()
@@ -340,6 +396,8 @@ class ChatRepository(
             replyToId = replyTo?.id,
             replyPreview = replyTo?.plaintextPreview?.take(60),
             state = "pending",
+            isSilent = isSilent,
+            effectType = effectType,
             viewOnce = isFlash,
             expiresAtEpochMs = expiresAt,
             createdAtEpochMs = now,
@@ -363,6 +421,7 @@ class ChatRepository(
                 lastMessagePreview = previewLabel,
                 lastMessageAtEpochMs = now,
                 isArchived = false,
+                draftText = "",
             ),
         )
 
@@ -395,6 +454,21 @@ class ChatRepository(
         val next = !msg.blinkedByMe
         val count = if (next) msg.blinkCount + 1 else maxOf(0, msg.blinkCount - 1)
         database.messageDao().updateBlink(messageId, next, count)
+    }
+
+    suspend fun toggleReaction(messageId: String, emoji: String) {
+        val msg = database.messageDao().getMessage(messageId) ?: return
+        val current = runCatching {
+            if (msg.reactionsJson.isBlank()) emptyMap()
+            else json.decodeFromString<Map<String, Int>>(msg.reactionsJson)
+        }.getOrDefault(emptyMap()).toMutableMap()
+        if ((current[emoji] ?: 0) > 0) {
+            current.remove(emoji)
+        } else {
+            current[emoji] = 1
+        }
+        val encoded = if (current.isEmpty()) "" else json.encodeToString(current)
+        database.messageDao().updateReactions(messageId, encoded)
     }
 
     suspend fun shredFlashMessage(messageId: String) {
@@ -738,6 +812,7 @@ class BlikAppContainer(context: Context) {
     )
 
     val authRepository = AuthRepository(
+        appContext = appContext,
         transport = messageTransport,
         crypto = cryptoProvider,
         tokenStore = tokenStore,
@@ -746,6 +821,7 @@ class BlikAppContainer(context: Context) {
         wsClient = webSocketClient,
     )
     val chatRepository = ChatRepository(
+        appContext = appContext,
         database = database,
         crypto = cryptoProvider,
         transport = messageTransport,

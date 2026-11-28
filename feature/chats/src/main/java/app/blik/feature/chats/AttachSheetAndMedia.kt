@@ -78,6 +78,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -197,7 +198,11 @@ fun AttachBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = { tab = AttachSheetTab.MENU }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
                 Text(
                     text = when (tab) {
@@ -209,6 +214,7 @@ fun AttachBottomSheet(
                         AttachSheetTab.MENU -> ""
                     },
                     style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
             }
         }
@@ -294,7 +300,12 @@ fun AttachBottomSheet(
                                     Icon(opt.icon, contentDescription = opt.label, tint = opt.color)
                                 }
                                 Spacer(Modifier.height(6.dp))
-                                Text(opt.label, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                                Text(
+                                    opt.label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
                             }
                         }
                     }
@@ -312,6 +323,7 @@ fun AttachBottomSheet(
                                 modifier = Modifier.clickable { selectedPackIdx = idx },
                                 shape = RoundedCornerShape(BlikRadius.pill),
                                 color = if (idx == selectedPackIdx) BlikPalette.TurquoisePrimary else MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = if (idx == selectedPackIdx) Color.Black else MaterialTheme.colorScheme.onSurface,
                             ) {
                                 Text(
                                     text = p.title,
@@ -355,10 +367,16 @@ fun AttachBottomSheet(
                             gifQuery = it
                             onSearchGifs(it)
                         },
-                        placeholder = { Text("Search Tenor GIFs...") },
+                        placeholder = { Text("Search GIFs...") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(BlikRadius.pill),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            focusedBorderColor = BlikPalette.TurquoisePrimary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        ),
                     )
                     Spacer(Modifier.height(12.dp))
                     LazyVerticalGrid(
@@ -377,6 +395,7 @@ fun AttachBottomSheet(
                                     },
                                 shape = RoundedCornerShape(BlikRadius.md),
                                 color = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
+                                contentColor = Color.White,
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -437,6 +456,12 @@ fun AttachBottomSheet(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(BlikRadius.pill),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            focusedBorderColor = BlikPalette.TurquoisePrimary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        ),
                     )
                     Spacer(Modifier.height(10.dp))
                     LazyColumn(
@@ -455,6 +480,7 @@ fun AttachBottomSheet(
                                     },
                                 shape = RoundedCornerShape(BlikRadius.md),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -463,7 +489,11 @@ fun AttachBottomSheet(
                                     BlikAvatar(name = contact.nickname, avatarUrl = contact.avatarUrl, size = 40.dp)
                                     Spacer(Modifier.width(12.dp))
                                     Column {
-                                        Text(contact.nickname, style = MaterialTheme.typography.bodyLarge)
+                                        Text(
+                                            contact.nickname,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
                                         val handle = contact.bID.ifBlank { contact.phoneNumber.orEmpty() }
                                         if (handle.isNotBlank()) {
                                             Text(handle, style = MaterialTheme.typography.bodySmall, color = BlikPalette.TurquoisePrimary)
@@ -526,7 +556,11 @@ private fun CameraCaptureSheetContent(
     var recordingElapsedMs by remember { mutableLongStateOf(0L) }
     var cameraError by remember { mutableStateOf<String?>(null) }
 
-    val previewView = remember { PreviewView(context) }
+    val previewView = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
@@ -557,7 +591,12 @@ private fun CameraCaptureSheetContent(
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
-                val selector = if (useFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                val preferredSelector = if (useFront) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                val selector = when {
+                    runCatching { provider.hasCamera(preferredSelector) }.getOrDefault(false) -> preferredSelector
+                    runCatching { provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) }.getOrDefault(false) -> CameraSelector.DEFAULT_BACK_CAMERA
+                    else -> CameraSelector.DEFAULT_FRONT_CAMERA
+                }
                 provider.unbindAll()
                 if (videoMode) {
                     val recorder = Recorder.Builder()
@@ -652,6 +691,7 @@ private fun CameraCaptureSheetContent(
                 Surface(
                     shape = RoundedCornerShape(BlikRadius.pill),
                     color = BlikPalette.DangerRed,
+                    contentColor = Color.White,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(top = 12.dp),
@@ -674,6 +714,7 @@ private fun CameraCaptureSheetContent(
                     modifier = Modifier.clickable(enabled = !isRecording) { videoMode = false },
                     shape = RoundedCornerShape(BlikRadius.pill),
                     color = if (!videoMode) BlikPalette.TurquoisePrimary else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (!videoMode) Color.Black else MaterialTheme.colorScheme.onSurface,
                 ) {
                     Text(
                         text = "Photo",
@@ -686,6 +727,7 @@ private fun CameraCaptureSheetContent(
                     modifier = Modifier.clickable(enabled = !isRecording) { videoMode = true },
                     shape = RoundedCornerShape(BlikRadius.pill),
                     color = if (videoMode) BlikPalette.TurquoisePrimary else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (videoMode) Color.Black else MaterialTheme.colorScheme.onSurface,
                 ) {
                     Text(
                         text = "Video",
@@ -835,6 +877,12 @@ fun PollCreatorDialog(
                     onValueChange = { question = it },
                     label = { Text("Question") },
                     singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        focusedBorderColor = BlikPalette.TurquoisePrimary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                    ),
                 )
                 options.forEachIndexed { idx, value ->
                     OutlinedTextField(
@@ -842,6 +890,12 @@ fun PollCreatorDialog(
                         onValueChange = { options[idx] = it },
                         label = { Text("Option ${idx + 1}") },
                         singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            focusedBorderColor = BlikPalette.TurquoisePrimary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        ),
                     )
                 }
                 if (options.size < 10) {

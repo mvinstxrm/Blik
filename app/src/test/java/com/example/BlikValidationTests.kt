@@ -70,4 +70,70 @@ class BlikValidationTests {
         assertFalse(isOtpValid("12345"))
         assertFalse(isOtpValid("12345a"))
     }
+
+    @Test
+    fun systemAlertsChannelUsesBlikAlertsNaming() {
+        val alerts = app.blik.core.data.ChatEntity(
+            id = "chat_blik_alerts",
+            peerId = "system_blik_alerts",
+            peerBid = "bID_blik",
+            peerName = "Blik Alerts",
+            peerAvatarUrl = null,
+            isSystemChannel = true,
+            isVerified = true,
+            isPinned = true,
+            isMuted = false,
+            isArchived = false,
+            unreadCount = 0,
+            lastMessagePreview = "Welcome",
+            lastMessageAtEpochMs = 0L,
+        )
+        assertEquals("Blik Alerts", alerts.peerName)
+        assertFalse(alerts.peerName.contains("Blink Alerts"))
+        assertTrue(alerts.isVerified)
+        assertTrue(alerts.isSystemChannel)
+    }
+
+    @Test
+    fun otpGeneratorProducesCryptographicallyRandomSixDigits() {
+        val codes = (1..20).map { app.blik.core.network.OtpGenerator.generateSixDigits() }
+        codes.forEach { code ->
+            assertEquals(6, code.length)
+            assertTrue(code.all(Char::isDigit))
+        }
+        assertTrue(codes.toSet().size > 1)
+    }
+
+    @Test
+    fun richTextParserSplitsBoldItalicCodeAndSpoilers() {
+        val segments = app.blik.feature.chats.parseRichSegments(
+            "Hello *world* _priv_ `key123` ||secret||",
+        )
+        assertEquals(8, segments.size)
+        assertEquals(app.blik.feature.chats.RichSpanType.BOLD, segments[1].type)
+        assertEquals("world", segments[1].text)
+        assertEquals(app.blik.feature.chats.RichSpanType.ITALIC, segments[3].type)
+        assertEquals("priv", segments[3].text)
+        assertEquals(app.blik.feature.chats.RichSpanType.CODE, segments[5].type)
+        assertEquals("key123", segments[5].text)
+        assertEquals(app.blik.feature.chats.RichSpanType.SPOILER, segments[7].type)
+        assertEquals("secret", segments[7].text)
+    }
+
+    @Test
+    fun qrExtractorParsesBlikUrlsAndHandles() {
+        assertEquals(
+            "bID_alice",
+            app.blik.feature.people.extractBidFromQr("https://blik.app/u/bID_alice"),
+        )
+        assertEquals(
+            "bID_bob_01",
+            app.blik.feature.people.extractBidFromQr("blik://u/bob_01"),
+        )
+        assertEquals(
+            "bID_charlie",
+            app.blik.feature.people.extractBidFromQr("@charlie"),
+        )
+        assertEquals(null, app.blik.feature.people.extractBidFromQr("bad"))
+    }
 }

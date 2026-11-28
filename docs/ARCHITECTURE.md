@@ -32,7 +32,7 @@ flowchart LR
 | `:core:network` | Retrofit + OkHttp cert pinner, Ktor WebSocket client, `HybridMessageTransport` |
 | `:core:data` | SQLCipher-encrypted Room database, `BlikPreferencesStore` (DataStore), repositories |
 | `:feature:auth` | 5-step onboarding: Language -> Phone (+7 default) -> OTP -> Profile + bID |
-| `:feature:chats` | Chat list, Blink Alerts channel, B-Moments, Attach sheet, Chat detail & Flash view-once |
+| `:feature:chats` | Chat list, Blik Alerts channel, B-Moments, Attach sheet, Chat detail & Flash view-once |
 | `:feature:people` | Opt-in PSI contact discovery, bID search, Ghost Mode |
 | `:feature:settings` | Animated appearance, 4-variant launcher icon switcher, 10 languages, Panic Wipe, PIN |
 | `:feature:profile` | QR code + B-Card export/share, inline edit, account deletion |

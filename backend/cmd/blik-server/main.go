@@ -59,7 +59,15 @@ func main() {
 	}
 
 	limiter := middleware.NewRateLimiter(redisClient)
-	otpProvider := auth.NewOTPProvider(cfg.TwilioAccountSID, cfg.TwilioAuthToken, cfg.TwilioVerifyServiceID)
+	otpProvider := auth.NewOTPProviderWithConfig(auth.OTPConfig{
+		AccountSID:       cfg.TwilioAccountSID,
+		AuthToken:        cfg.TwilioAuthToken,
+		VerifyServiceSID: cfg.TwilioVerifyServiceID,
+		FromNumber:       cfg.TwilioFromNumber,
+		SMSGatewayURL:    cfg.SMSGatewayURL,
+		SMSGatewayAPIKey: cfg.SMSGatewayAPIKey,
+		SMSSenderID:      cfg.SMSSenderID,
+	})
 	srv := server.New(cfg, st, tm, otpProvider, limiter)
 
 	httpServer := &http.Server{
