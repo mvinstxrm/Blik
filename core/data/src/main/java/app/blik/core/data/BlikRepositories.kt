@@ -119,9 +119,9 @@ class AuthRepository(
             database.chatDao().upsert(
                 ChatEntity(
                     id = alertsChatId,
-                    peerId = "system_blink_alerts",
+                    peerId = "system_blik_alerts",
                     peerBid = "bID_blik",
-                    peerName = "Blink Alerts",
+                    peerName = "Blik Alerts",
                     isSystemChannel = true,
                     isVerified = true,
                     isPinned = true,
@@ -131,12 +131,12 @@ class AuthRepository(
                 ),
             )
             val welcomeText = "Welcome to Blik v0.1.0.\n\nYour Curve25519 identity key & 100 one-time pre-keys were generated inside Android Keystore. Messages are encrypted end-to-end with Double Ratchet forward secrecy."
-            val env = crypto.encryptMessage("system_blink_alerts", welcomeText)
+            val env = crypto.encryptMessage("system_blik_alerts", welcomeText)
             database.messageDao().upsert(
                 MessageEntity(
                     id = "msg_alerts_welcome",
                     chatId = alertsChatId,
-                    senderId = "system_blink_alerts",
+                    senderId = "system_blik_alerts",
                     isOutgoing = false,
                     contentType = "text",
                     plaintextPreview = welcomeText,
@@ -144,6 +144,13 @@ class AuthRepository(
                     ratchetHeaderBase64 = env.ratchetHeaderBase64,
                     state = "delivered",
                     createdAtEpochMs = now - 60_000L,
+                ),
+            )
+        } else if (existingAlerts.peerName != "Blik Alerts") {
+            database.chatDao().upsert(
+                existingAlerts.copy(
+                    peerId = "system_blik_alerts",
+                    peerName = "Blik Alerts",
                 ),
             )
         }
@@ -187,10 +194,52 @@ class ChatRepository(
     private val json = Json { ignoreUnknownKeys = true }
 
     val chats: Flow<List<ChatEntity>> = database.chatDao().observeChats()
+    val archivedChats: Flow<List<ChatEntity>> = database.chatDao().observeArchivedChats()
     val sentCount: Flow<Int> = database.messageDao().observeSentCount()
     fun observeChat(chatId: String): Flow<ChatEntity?> = database.chatDao().observeChat(chatId)
     fun observeMessages(chatId: String): Flow<List<MessageEntity>> = database.messageDao().observeMessages(chatId)
     fun observeMoments(): Flow<List<MomentEntity>> = database.momentDao().observeActiveMoments(System.currentTimeMillis())
+
+    fun attachRealtimeListener(wsClient: BlikWebSocketClient) {
+        scope.launch {
+            wsClient.events.collect { event ->
+                when (event.type) {
+                    "message.state" -> {
+                        val msgId = event.messageId ?: return@collect
+                        val st = event.state ?: return@collect
+                        database.messageDao().updateState(msgId, st)
+                    }
+                    "message.new" -> {
+                        val cid = event.chatId ?: return@collect
+                        val msgId = event.messageId ?: UUID.randomUUID().toString()
+                        val body = event.payload ?: return@collect
+                        val chat = database.chatDao().getChat(cid) ?: return@collect
+                        database.messageDao().upsert(
+                            MessageEntity(
+                                id = msgId,
+                                chatId = cid,
+                                senderId = event.senderId ?: chat.peerId,
+                                isOutgoing = false,
+                                contentType = "text",
+                                plaintextPreview = body,
+                                ciphertextBase64 = "",
+                                ratchetHeaderBase64 = "",
+                                state = "delivered",
+                                createdAtEpochMs = event.timestampEpochMs,
+                            ),
+                        )
+                        database.chatDao().upsert(
+                            chat.copy(
+                                unreadCount = chat.unreadCount + 1,
+                                lastMessagePreview = body,
+                                lastMessageAtEpochMs = event.timestampEpochMs,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     suspend fun openOrCreateChat(contact: ContactEntity): String {
         val chatId = "chat_${contact.id}"
@@ -244,6 +293,7 @@ class ChatRepository(
         plaintext: String,
         contentType: String = "text",
         mediaUri: String? = null,
+        mimeType: String? = null,
         durationMs: Long = 0L,
         fileName: String? = null,
         fileSizeBytes: Long = 0L,
@@ -267,16 +317,18 @@ class ChatRepository(
         val msgId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
 
+        val finalType = if (isFlash) "flash" else contentType
         val message = MessageEntity(
             id = msgId,
             chatId = chatId,
             senderId = userPrefs.userId.ifBlank { "me" },
             isOutgoing = true,
-            contentType = if (isFlash) "flash" else contentType,
+            contentType = finalType,
             plaintextPreview = plaintext,
             ciphertextBase64 = envelope.ciphertextBase64,
             ratchetHeaderBase64 = envelope.ratchetHeaderBase64,
             mediaUri = mediaUri,
+            mimeType = mimeType,
             durationMs = durationMs,
             fileName = fileName,
             fileSizeBytes = fileSizeBytes,
@@ -293,10 +345,24 @@ class ChatRepository(
             createdAtEpochMs = now,
         )
         database.messageDao().upsert(message)
+        val previewLabel = when (finalType) {
+            "flash" -> "⚡ Flash message"
+            "image" -> "📷 Photo"
+            "video" -> "🎬 Video"
+            "round_video" -> "⭕ Video message"
+            "voice" -> "🎤 Voice message"
+            "audio" -> "🎵 ${fileName ?: plaintext}"
+            "file" -> "📎 ${fileName ?: plaintext}"
+            "location" -> "📍 Location"
+            "contact" -> "👤 ${contactName ?: plaintext}"
+            "gif" -> "GIF • $plaintext"
+            else -> plaintext
+        }
         database.chatDao().upsert(
             chat.copy(
-                lastMessagePreview = if (isFlash) "Flash message" else plaintext,
+                lastMessagePreview = previewLabel,
                 lastMessageAtEpochMs = now,
+                isArchived = false,
             ),
         )
 
@@ -361,9 +427,45 @@ class ChatRepository(
     suspend fun toggleChatMute(chatId: String, muted: Boolean) = database.chatDao().setMuted(chatId, muted)
     suspend fun markChatRead(chatId: String) = database.chatDao().markRead(chatId)
     suspend fun archiveChat(chatId: String) = database.chatDao().setArchived(chatId, true)
+    suspend fun unarchiveChat(chatId: String) = database.chatDao().setArchived(chatId, false)
     suspend fun deleteChat(chatId: String) {
         database.messageDao().deleteForChat(chatId)
         database.chatDao().deleteChat(chatId)
+    }
+
+    suspend fun editMessage(messageId: String, newPlaintext: String) {
+        val msg = database.messageDao().getMessage(messageId) ?: return
+        val chat = database.chatDao().getChat(msg.chatId) ?: return
+        val trimmed = newPlaintext.trim()
+        if (trimmed.isEmpty()) return
+        val envelope = crypto.encryptMessage(chat.peerId, trimmed)
+        database.messageDao().editMessage(
+            id = messageId,
+            plaintext = trimmed,
+            ciphertext = envelope.ciphertextBase64,
+            header = envelope.ratchetHeaderBase64,
+        )
+        if (chat.lastMessageAtEpochMs <= msg.createdAtEpochMs) {
+            database.chatDao().upsert(chat.copy(lastMessagePreview = trimmed))
+        }
+    }
+
+    suspend fun forwardMessage(source: MessageEntity, targetChatId: String) {
+        sendMessage(
+            chatId = targetChatId,
+            plaintext = source.plaintextPreview,
+            contentType = source.contentType,
+            mediaUri = source.mediaUri,
+            mimeType = source.mimeType,
+            durationMs = source.durationMs,
+            fileName = source.fileName,
+            fileSizeBytes = source.fileSizeBytes,
+            locationLat = source.locationLat,
+            locationLng = source.locationLng,
+            contactBid = source.contactBid,
+            contactName = source.contactName,
+            forceViewOnce = false,
+        )
     }
 
     suspend fun deleteMessage(messageId: String) = database.messageDao().deleteMessage(messageId)
@@ -391,7 +493,25 @@ class ChatRepository(
 
     suspend fun recordMissedCall(chatId: String, callType: String) {
         val label = if (callType == "video") "Missed video call" else "Missed voice call"
-        sendMessage(chatId = chatId, plaintext = label, contentType = "missed_call")
+        sendMessage(chatId = chatId, plaintext = label, contentType = "missed_call", forceViewOnce = false)
+    }
+
+    suspend fun recordCallSummary(chatId: String, isVideo: Boolean, missed: Boolean, durationSec: Int) {
+        if (missed) {
+            recordMissedCall(chatId, if (isVideo) "video" else "voice")
+            return
+        }
+        val mm = durationSec / 60
+        val ss = durationSec % 60
+        val dur = String.format("%02d:%02d", mm, ss)
+        val label = if (isVideo) "Video call • $dur" else "Voice call • $dur"
+        sendMessage(
+            chatId = chatId,
+            plaintext = label,
+            contentType = "call",
+            durationMs = durationSec * 1000L,
+            forceViewOnce = false,
+        )
     }
 
     suspend fun simulatePullRefresh() {
@@ -534,6 +654,12 @@ class PeopleRepository(
         durationSec: Int = 0,
     ): String {
         val callId = UUID.randomUUID().toString()
+        runCatching {
+            transport.initiateCall(
+                calleeId = peerId,
+                type = if (isVideo) "video" else "voice",
+            )
+        }
         database.callHistoryDao().upsert(
             CallHistoryEntity(
                 id = callId,
@@ -624,7 +750,9 @@ class BlikAppContainer(context: Context) {
         crypto = cryptoProvider,
         transport = messageTransport,
         prefs = preferencesStore,
-    )
+    ).apply {
+        attachRealtimeListener(webSocketClient)
+    }
     val peopleRepository = PeopleRepository(
         database = database,
         transport = messageTransport,

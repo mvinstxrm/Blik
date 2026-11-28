@@ -38,7 +38,22 @@
     <string name="chats_action_mute">Без звука</string>
     <string name="chats_action_mark_read">Прочитано</string>
     <string name="chats_action_archive">В архив</string>
+    <string name="chats_action_unarchive">Из архива</string>
     <string name="chats_action_delete">Удалить</string>
+    <string name="chats_archived_header">Архив (%1$d)</string>
+    <string name="chats_new_chat">Новый чат</string>
+    <string name="chats_edited">изм.</string>
+    <string name="chats_attach_photo_video">Фото / Видео</string>
+    <string name="chats_attach_camera">Камера</string>
+    <string name="chats_attach_audio">Музыка</string>
+    <string name="chats_attach_voice">Голосовое</string>
+    <string name="chats_attach_round_video">Кружочек</string>
+    <string name="chats_attach_stickers">Стикеры</string>
+    <string name="chats_attach_gifs">GIF</string>
+    <string name="chats_attach_location">Геопозиция</string>
+    <string name="chats_attach_poll">Опрос</string>
+    <string name="chats_attach_contact">Контакт</string>
+    <string name="chats_attach_file">Файл</string>
 
     <string name="people_search_hint">Поиск по имени, номеру или bID</string>
     <string name="people_invite_title">Пригласить друзей в Blik</string>

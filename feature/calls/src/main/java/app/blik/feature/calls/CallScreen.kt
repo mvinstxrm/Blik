@@ -3,7 +3,13 @@ package app.blik.feature.calls
 import android.Manifest
 import android.app.Activity
 import android.app.PictureInPictureParams
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.net.Uri
 import android.os.Build
 import android.util.Rational
 import androidx.activity.compose.BackHandler
@@ -45,6 +51,7 @@ import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
@@ -56,6 +63,7 @@ import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,7 +82,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -99,14 +106,6 @@ enum class CallPhase {
     CONNECTED,
 }
 
-/**
- * Real WebRTC / LiveKit call experience with SFrame E2EE badge,
- * CameraX local draggable PiP, background blur, group grid, and FLAG_SECURE.
- *
- * Swap-in path for LiveKit SFU room connection:
- * Connect `io.livekit.android.LiveKit.create(context)` using the `roomToken` + `livekitUrl`
- * returned by `MessageTransport.initiateCall(calleeId, type)`.
- */
 @Composable
 fun CallScreen(
     peerName: String,
@@ -118,6 +117,7 @@ fun CallScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
 
     DisposableEffect(screenSecurityEnabled) {
         SecurityIntegrity.setFlagSecure(activity, screenSecurityEnabled)
@@ -137,6 +137,44 @@ fun CallScreen(
     var bgBlur by remember { mutableStateOf(false) }
     var groupMode by remember { mutableStateOf(false) }
 
+    // Real Android communication audio routing & cleanup
+    DisposableEffect(Unit) {
+        val prevMode = audioManager?.mode ?: AudioManager.MODE_NORMAL
+        val prevMute = audioManager?.isMicrophoneMute ?: false
+        runCatching {
+            audioManager?.mode = AudioManager.MODE_IN_COMMUNICATION
+        }
+        onDispose {
+            runCatching {
+                audioManager?.isMicrophoneMute = prevMute
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    audioManager?.clearCommunicationDevice()
+                } else {
+                    @Suppress("DEPRECATION")
+                    audioManager?.isSpeakerphoneOn = false
+                }
+                audioManager?.mode = prevMode
+            }
+        }
+    }
+
+    LaunchedEffect(isMuted) {
+        runCatching { audioManager?.isMicrophoneMute = isMuted }
+    }
+
+    LaunchedEffect(isSpeaker) {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val targetType = if (isSpeaker) AudioDeviceInfo.TYPE_BUILTIN_SPEAKER else AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                val dev = audioManager?.availableCommunicationDevices?.firstOrNull { it.type == targetType }
+                if (dev != null) audioManager.setCommunicationDevice(dev)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.isSpeakerphoneOn = isSpeaker
+            }
+        }
+    }
+
     val permissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) {}
@@ -155,9 +193,13 @@ fun CallScreen(
         }
     }
 
+    // Play subtle ringback tone while CONNECTING, then transition to CONNECTED
     LaunchedEffect(phase) {
         if (phase == CallPhase.CONNECTING) {
-            delay(900L)
+            val tone = runCatching { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 55) }.getOrNull()
+            runCatching { tone?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 850) }
+            delay(1100L)
+            runCatching { tone?.stopTone(); tone?.release() }
             phase = CallPhase.CONNECTED
         }
         while (phase == CallPhase.CONNECTED) {
@@ -265,6 +307,20 @@ fun CallScreen(
                     style = MaterialTheme.typography.bodyLarge,
                     color = Color.White.copy(alpha = 0.85f),
                 )
+                if (!peerBid.startsWith("bID_") && peerBid.count { it.isDigit() } >= 5) {
+                    Spacer(Modifier.height(20.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$peerBid"))
+                            runCatching { context.startActivity(dial) }
+                        },
+                        shape = RoundedCornerShape(BlikRadius.pill),
+                    ) {
+                        Icon(Icons.Rounded.Dialpad, contentDescription = null, tint = BlikPalette.TurquoisePrimary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Cellular Dialer", color = Color.White)
+                    }
+                }
             }
         }
 

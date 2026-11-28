@@ -209,5 +209,5 @@ CREATE TABLE IF NOT EXISTS channel_posts (
 );
 
 INSERT INTO channels (id, slug, title, verified, read_only)
-VALUES ('00000000-0000-0000-0000-00000000b11c', 'blink_alerts', 'Blink Alerts', TRUE, TRUE)
+VALUES ('00000000-0000-0000-0000-00000000b11c', 'blik_alerts', 'Blik Alerts', TRUE, TRUE)
 ON CONFLICT (slug) DO NOTHING;

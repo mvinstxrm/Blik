@@ -5,7 +5,9 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -21,7 +23,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -48,25 +49,30 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Forward
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.FlashOn
-import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -81,9 +87,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,10 +103,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -106,20 +117,19 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
 import app.blik.core.crypto.SecurityIntegrity
 import app.blik.core.data.MessageEntity
 import app.blik.core.data.PollData
 import app.blik.core.ui.R
 import app.blik.core.ui.components.BlikAvatar
 import app.blik.core.ui.components.BlikWallpapers
-import app.blik.core.ui.components.QrCodeCard
 import app.blik.core.ui.components.blikSpringClickable
 import app.blik.core.ui.theme.BlikPalette
 import app.blik.core.ui.theme.BlikRadius
 import app.blik.core.ui.theme.LocalBlikColors
+import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -131,15 +141,18 @@ fun ChatDetailScreen(
     viewModel: ChatsViewModel,
     onBack: () -> Unit,
     onStartCall: (peerName: String, peerBid: String, isVideo: Boolean) -> Unit,
+    onOpenChat: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val scope = rememberCoroutineScope()
     val blikColors = LocalBlikColors.current
 
     BackHandler(onBack = onBack)
 
     val chat by viewModel.observeChat(chatId).collectAsStateWithLifecycle(initialValue = null)
     val messages by viewModel.observeMessages(chatId).collectAsStateWithLifecycle(initialValue = emptyList())
+    val allChats by viewModel.chats.collectAsStateWithLifecycle()
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val gifs by viewModel.gifResults.collectAsStateWithLifecycle()
@@ -151,13 +164,43 @@ fun ChatDetailScreen(
 
     var inputText by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<MessageEntity?>(null) }
+    var editingTarget by remember { mutableStateOf<MessageEntity?>(null) }
+    var forwardTarget by remember { mutableStateOf<MessageEntity?>(null) }
+
     var showAttachSheet by remember { mutableStateOf(false) }
+    var attachInitialTab by remember { mutableStateOf(AttachSheetTab.MENU) }
     var showPollDialog by remember { mutableStateOf(false) }
     var showEmojiStrip by remember { mutableStateOf(false) }
     var flashArmActive by remember { mutableStateOf(false) }
+
     var activeFlashMessage by remember { mutableStateOf<MessageEntity?>(null) }
-    var showSafetySheet by remember { mutableStateOf(false) }
+    var fullScreenPhotoMsg by remember { mutableStateOf<MessageEntity?>(null) }
+    var fullScreenVideoMsg by remember { mutableStateOf<MessageEntity?>(null) }
+    var showChatInfoSheet by remember { mutableStateOf(false) }
+
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchMatchIndex by remember { mutableIntStateOf(0) }
+
     var isRecordingVoice by remember { mutableStateOf(false) }
+    var voiceRecordElapsedMs by remember { mutableLongStateOf(0L) }
+    val voiceAmplitudes = remember { mutableStateListOf<Float>() }
+
+    LaunchedEffect(isRecordingVoice) {
+        if (isRecordingVoice) {
+            voiceAmplitudes.clear()
+            val start = System.currentTimeMillis()
+            while (isRecordingVoice) {
+                voiceRecordElapsedMs = System.currentTimeMillis() - start
+                voiceAmplitudes.add(viewModel.getVoiceAmplitudeNormalized())
+                if (voiceAmplitudes.size > 28) voiceAmplitudes.removeAt(0)
+                delay(90L)
+            }
+        } else {
+            voiceRecordElapsedMs = 0L
+            voiceAmplitudes.clear()
+        }
+    }
 
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -167,12 +210,29 @@ fun ChatDetailScreen(
 
     val listState = rememberLazyListState()
     LaunchedEffect(chatId, messages.size) {
-        if (messages.isNotEmpty()) {
+        if (messages.isNotEmpty() && !showSearchBar) {
             listState.animateScrollToItem(messages.lastIndex)
         }
         viewModel.markRead(chatId)
     }
 
+    val searchMatches = remember(messages, searchQuery) {
+        if (searchQuery.isBlank()) emptyList()
+        else messages.mapIndexedNotNull { idx, m ->
+            if (m.plaintextPreview.contains(searchQuery, ignoreCase = true) ||
+                (m.fileName?.contains(searchQuery, ignoreCase = true) == true)
+            ) idx else null
+        }
+    }
+
+    LaunchedEffect(searchMatches, searchMatchIndex) {
+        if (searchMatches.isNotEmpty()) {
+            val safeIdx = searchMatchIndex.coerceIn(0, searchMatches.lastIndex)
+            listState.animateScrollToItem(searchMatches[safeIdx])
+        }
+    }
+
+    val pinnedMessage = remember(messages) { messages.lastOrNull { it.isPinned } }
     val wallpaper = BlikWallpapers.byId(prefs.wallpaperId)
     val bgColors = if (blikColors.isDark) wallpaper.darkColors else wallpaper.lightColors
 
@@ -186,8 +246,9 @@ fun ChatDetailScreen(
     ) {
         // Top Bar
         Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
             tonalElevation = 2.dp,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
             Row(
                 modifier = Modifier
@@ -198,29 +259,55 @@ fun ChatDetailScreen(
                 IconButton(onClick = onBack, modifier = Modifier.testTag("chat_back_button")) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                 }
-                BlikAvatar(
-                    name = chat?.peerName ?: "Blik",
-                    avatarUrl = chat?.peerAvatarUrl,
-                    size = 42.dp,
-                    isSystemChannel = chat?.isSystemChannel == true,
-                    isVerified = chat?.isVerified == true,
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = chat?.peerName ?: "Chat",
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(BlikRadius.md))
+                        .clickable { showChatInfoSheet = true }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BlikAvatar(
+                        name = chat?.peerName ?: "Blik",
+                        avatarUrl = chat?.peerAvatarUrl,
+                        size = 42.dp,
+                        isSystemChannel = chat?.isSystemChannel == true,
+                        isVerified = chat?.isVerified == true,
                     )
-                    Text(
-                        text = chat?.peerBid ?: "bID_...",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = chat?.peerName ?: "Chat",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = BlikPalette.TurquoisePrimary,
+                                modifier = Modifier.size(11.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = chat?.peerBid ?: "bID_...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
-                IconButton(onClick = { showSafetySheet = true }) {
-                    Icon(Icons.Rounded.Lock, contentDescription = "E2EE Safety Number", tint = BlikPalette.TurquoisePrimary)
+                IconButton(
+                    onClick = {
+                        showSearchBar = !showSearchBar
+                        if (!showSearchBar) searchQuery = ""
+                    },
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = "Search messages")
                 }
                 if (chat?.isSystemChannel != true) {
                     IconButton(
@@ -243,7 +330,100 @@ fun ChatDetailScreen(
             }
         }
 
-        // Messages list
+        // In-Chat Search Bar
+        AnimatedVisibility(visible = showSearchBar) {
+            Surface(color = MaterialTheme.colorScheme.surface) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = {
+                            searchQuery = it
+                            searchMatchIndex = 0
+                        },
+                        placeholder = { Text(stringResource(R.string.chats_search_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(BlikRadius.pill),
+                    )
+                    if (searchMatches.isNotEmpty()) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "${searchMatchIndex + 1}/${searchMatches.size}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BlikPalette.TurquoisePrimary,
+                        )
+                        IconButton(
+                            onClick = {
+                                searchMatchIndex = if (searchMatchIndex > 0) searchMatchIndex - 1 else searchMatches.lastIndex
+                            },
+                        ) {
+                            Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous")
+                        }
+                        IconButton(
+                            onClick = {
+                                searchMatchIndex = if (searchMatchIndex < searchMatches.lastIndex) searchMatchIndex + 1 else 0
+                            },
+                        ) {
+                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next")
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            showSearchBar = false
+                            searchQuery = ""
+                        },
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close search")
+                    }
+                }
+            }
+        }
+
+        // Pinned Message Banner
+        AnimatedVisibility(visible = pinnedMessage != null) {
+            pinnedMessage?.let { pinned ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val idx = messages.indexOfFirst { it.id == pinned.id }
+                            if (idx >= 0) scope.launch { listState.animateScrollToItem(idx) }
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.PushPin, contentDescription = null, tint = BlikPalette.TurquoisePrimary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Pinned message", style = MaterialTheme.typography.labelSmall, color = BlikPalette.TurquoisePrimary)
+                            Text(
+                                text = pinned.plaintextPreview,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.pinMessage(pinned.id, false) },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Unpin", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Messages List
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -253,16 +433,55 @@ fun ChatDetailScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(messages, key = { it.id }) { msg ->
+                val isSearchMatch = searchQuery.isNotBlank() &&
+                    (msg.plaintextPreview.contains(searchQuery, ignoreCase = true) ||
+                        (msg.fileName?.contains(searchQuery, ignoreCase = true) == true))
+
                 MessageBubbleRow(
                     msg = msg,
+                    highlighted = isSearchMatch,
                     onDoubleTapBlink = { viewModel.toggleBlink(msg.id) },
                     onOpenFlash = { activeFlashMessage = msg },
+                    onOpenPhoto = { fullScreenPhotoMsg = msg },
+                    onOpenVideo = { fullScreenVideoMsg = msg },
+                    onOpenFile = {
+                        if (!MediaStorageHelper.openWithSystem(context, msg.mediaUri, msg.mimeType)) {
+                            Toast.makeText(context, "Unable to open file", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onOpenLocation = {
+                        val lat = msg.locationLat ?: 43.2389
+                        val lng = msg.locationLng ?: 76.8897
+                        val mapIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:$lat,$lng?q=$lat,$lng(Blik Location)"))
+                        runCatching { context.startActivity(mapIntent) }
+                    },
+                    onOpenContact = {
+                        val cName = msg.contactName ?: return@MessageBubbleRow
+                        val cBid = msg.contactBid ?: cName
+                        scope.launch {
+                            val targetChatId = viewModel.openOrCreateChatByPeer(cName, cBid)
+                            onOpenChat(targetChatId)
+                        }
+                    },
+                    onJumpToReply = { replyId ->
+                        val idx = messages.indexOfFirst { it.id == replyId }
+                        if (idx >= 0) scope.launch { listState.animateScrollToItem(idx) }
+                    },
                     onVotePoll = { optId -> viewModel.votePoll(msg.id, optId) },
-                    onReply = { replyTarget = msg },
+                    onReply = {
+                        editingTarget = null
+                        replyTarget = msg
+                    },
+                    onEdit = {
+                        replyTarget = null
+                        editingTarget = msg
+                        inputText = msg.plaintextPreview
+                    },
+                    onForward = { forwardTarget = msg },
                     onCopy = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("Message", msg.plaintextPreview))
-                        Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, R.string.profile_copied, Toast.LENGTH_SHORT).show()
                     },
                     onPin = { viewModel.pinMessage(msg.id, !msg.isPinned) },
                     onDelete = { viewModel.deleteMessage(msg.id) },
@@ -273,9 +492,10 @@ fun ChatDetailScreen(
             }
         }
 
-        // Reply bar
-        AnimatedVisibility(visible = replyTarget != null) {
-            replyTarget?.let { target ->
+        // Reply or Edit Bar
+        AnimatedVisibility(visible = replyTarget != null || editingTarget != null) {
+            val activeTarget = editingTarget ?: replyTarget
+            activeTarget?.let { target ->
                 Surface(color = MaterialTheme.colorScheme.surface) {
                     Row(
                         modifier = Modifier
@@ -286,26 +506,43 @@ fun ChatDetailScreen(
                         Box(
                             modifier = Modifier
                                 .width(3.dp)
-                                .height(28.dp)
+                                .height(30.dp)
                                 .background(BlikPalette.TurquoisePrimary, RoundedCornerShape(2.dp)),
                         )
                         Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = target.plaintextPreview,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = { replyTarget = null }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Cancel reply", modifier = Modifier.size(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (editingTarget != null) "Editing message" else "Replying to",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BlikPalette.TurquoisePrimary,
+                            )
+                            Text(
+                                text = target.plaintextPreview,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (editingTarget != null) {
+                                    editingTarget = null
+                                    inputText = ""
+                                } else {
+                                    replyTarget = null
+                                }
+                            },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Cancel", modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
         }
 
-        // Inline emoji bar
+        // Inline Emoji Strip
         AnimatedVisibility(visible = showEmojiStrip) {
             val emojis = listOf("😊", "😂", "🩵", "🔥", "👍", "🔒", "⚡", "👻", "🎉", "🙏")
             Surface(color = MaterialTheme.colorScheme.surface) {
@@ -326,7 +563,7 @@ fun ChatDetailScreen(
             }
         }
 
-        // Read-only channel banner OR interactive input bar
+        // Read-only channel banner OR Recording Bar OR Interactive Input Bar
         if (chat?.isSystemChannel == true) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -341,6 +578,19 @@ fun ChatDetailScreen(
                         .testTag("readonly_channel_banner"),
                 )
             }
+        } else if (isRecordingVoice) {
+            VoiceRecordingBar(
+                elapsedMs = voiceRecordElapsedMs,
+                amplitudes = voiceAmplitudes,
+                onCancel = {
+                    viewModel.stopAndSendVoice(chatId, send = false)
+                    isRecordingVoice = false
+                },
+                onSend = {
+                    viewModel.stopAndSendVoice(chatId, send = true)
+                    isRecordingVoice = false
+                },
+            )
         } else {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -349,10 +599,10 @@ fun ChatDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // "+" Attach (tap = sheet, long-press = toggle Flash message!)
+                    // "+" Attach (tap = sheet, long-press = toggle Flash view-once)
                     Box(
                         modifier = Modifier
                             .size(44.dp)
@@ -364,7 +614,10 @@ fun ChatDetailScreen(
                             .testTag("attach_button")
                             .pointerInput(Unit) {
                                 detectTapGestures(
-                                    onTap = { showAttachSheet = true },
+                                    onTap = {
+                                        attachInitialTab = AttachSheetTab.MENU
+                                        showAttachSheet = true
+                                    },
                                     onLongPress = {
                                         flashArmActive = !flashArmActive
                                         Toast.makeText(
@@ -384,7 +637,7 @@ fun ChatDetailScreen(
                         )
                     }
 
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
 
                     OutlinedTextField(
                         value = inputText,
@@ -394,8 +647,7 @@ fun ChatDetailScreen(
                             .testTag("chat_message_input"),
                         placeholder = {
                             Text(
-                                if (isRecordingVoice) "Recording voice (AAC 32kbps)..."
-                                else if (flashArmActive) "Flash message (view-once)..."
+                                if (flashArmActive) "Flash message (view-once)..."
                                 else stringResource(R.string.chats_message_hint),
                             )
                         },
@@ -409,12 +661,13 @@ fun ChatDetailScreen(
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = BlikPalette.TurquoisePrimary,
                             unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                         ),
                     )
 
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
 
-                    // Morphing Mic / Send button
                     AnimatedContent(
                         targetState = inputText.isNotBlank(),
                         transitionSpec = { (fadeIn() + scaleIn()) togetherWith fadeOut() },
@@ -428,31 +681,52 @@ fun ChatDetailScreen(
                                     .background(BlikPalette.TurquoisePrimary)
                                     .testTag("send_message_button")
                                     .blikSpringClickable {
-                                        viewModel.sendText(chatId, inputText, replyTarget, flash = flashArmActive)
+                                        val edit = editingTarget
+                                        if (edit != null) {
+                                            viewModel.editMessage(edit.id, inputText)
+                                            editingTarget = null
+                                        } else {
+                                            viewModel.sendText(chatId, inputText, replyTarget, flash = flashArmActive)
+                                            replyTarget = null
+                                            flashArmActive = false
+                                        }
                                         inputText = ""
-                                        replyTarget = null
-                                        flashArmActive = false
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    imageVector = if (editingTarget != null) Icons.Rounded.Done else Icons.AutoMirrored.Rounded.Send,
                                     contentDescription = "Send",
                                     tint = Color.Black,
                                 )
                             }
                         } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isRecordingVoice) BlikPalette.DangerRed else BlikPalette.TurquoisePrimary.copy(alpha = 0.16f))
-                                    .testTag("voice_record_button")
-                                    .blikSpringClickable {
-                                        if (isRecordingVoice) {
-                                            viewModel.stopAndSendVoice(chatId, send = true)
-                                            isRecordingVoice = false
-                                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .testTag("round_video_quick_button")
+                                        .blikSpringClickable {
+                                            attachInitialTab = AttachSheetTab.ROUND_VIDEO
+                                            showAttachSheet = true
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.RadioButtonChecked,
+                                        contentDescription = stringResource(R.string.chats_attach_round_video),
+                                        tint = BlikPalette.TurquoisePrimary,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(BlikPalette.TurquoisePrimary.copy(alpha = 0.16f))
+                                        .testTag("voice_record_button")
+                                        .blikSpringClickable {
                                             val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                                                 PackageManager.PERMISSION_GRANTED
                                             if (ok) {
@@ -460,15 +734,15 @@ fun ChatDetailScreen(
                                             } else {
                                                 micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                             }
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = if (isRecordingVoice) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                                    contentDescription = "Record Voice",
-                                    tint = if (isRecordingVoice) Color.White else BlikPalette.TurquoisePrimary,
-                                )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Mic,
+                                        contentDescription = "Record Voice",
+                                        tint = BlikPalette.TurquoisePrimary,
+                                    )
+                                }
                             }
                         }
                     }
@@ -481,12 +755,20 @@ fun ChatDetailScreen(
         AttachBottomSheet(
             contacts = contacts,
             gifs = gifs,
+            initialTab = attachInitialTab,
             onSearchGifs = viewModel::searchGifs,
             onPickMedia = { uris ->
-                uris.forEach { viewModel.sendMedia(chatId, it.toString()) }
+                viewModel.sendPickedMedia(chatId, context, uris, flashArmActive)
+                flashArmActive = false
             },
-            onSendCameraCapture = { isFlash, isRound ->
-                viewModel.sendMedia(chatId, "camera_capture", isRoundVideo = isRound, flash = isFlash)
+            onPickAudio = { uri -> viewModel.sendPickedAudio(chatId, context, uri) },
+            onPhotoCaptured = { file, isFlash ->
+                viewModel.sendCapturedPhoto(chatId, file, isFlash || flashArmActive)
+                flashArmActive = false
+            },
+            onVideoRecorded = { file, dur, isRound, isFlash ->
+                viewModel.sendRecordedVideo(chatId, file, dur, isRound, isFlash || flashArmActive)
+                flashArmActive = false
             },
             onStartVoiceRecord = {
                 val ok = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -499,7 +781,7 @@ fun ChatDetailScreen(
             onSendLocation = { lat, lng -> viewModel.sendLocation(chatId, lat, lng) },
             onOpenPollCreator = { showPollDialog = true },
             onSendContact = { viewModel.sendContact(chatId, it) },
-            onPickFile = { uri, name, size -> viewModel.sendFile(chatId, uri.toString(), name, size) },
+            onPickFile = { uri -> viewModel.sendPickedFile(chatId, context, uri) },
             onDismiss = { showAttachSheet = false },
         )
     }
@@ -524,22 +806,107 @@ fun ChatDetailScreen(
         )
     }
 
-    if (showSafetySheet) {
-        val fp = remember { viewModel.getSafetyNumber() }
-        AlertDialog(
-            onDismissRequest = { showSafetySheet = false },
-            title = { Text("End-to-End Encrypted") },
-            text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    QrCodeCard(content = fp, size = 150.dp)
-                    Spacer(Modifier.height(10.dp))
-                    Text(fp, style = MaterialTheme.typography.bodySmall)
-                }
+    fullScreenPhotoMsg?.let { photoMsg ->
+        FullScreenPhotoViewerDialog(msg = photoMsg, onDismiss = { fullScreenPhotoMsg = null })
+    }
+
+    fullScreenVideoMsg?.let { videoMsg ->
+        FullScreenVideoPlayerDialog(msg = videoMsg, onDismiss = { fullScreenVideoMsg = null })
+    }
+
+    if (showChatInfoSheet && chat != null) {
+        ChatInfoBottomSheet(
+            chat = chat!!,
+            messages = messages,
+            safetyFingerprint = remember { viewModel.getSafetyNumber() },
+            onTogglePin = { viewModel.pinChat(chat!!.id, !chat!!.isPinned) },
+            onToggleMute = { viewModel.muteChat(chat!!.id, !chat!!.isMuted) },
+            onOpenMediaMsg = { m ->
+                showChatInfoSheet = false
+                if (m.contentType == "image") fullScreenPhotoMsg = m
+                else fullScreenVideoMsg = m
             },
-            confirmButton = {
-                TextButton(onClick = { showSafetySheet = false }) { Text("Done", color = BlikPalette.TurquoisePrimary) }
-            },
+            onDismiss = { showChatInfoSheet = false },
         )
+    }
+
+    forwardTarget?.let { src ->
+        ForwardMessageDialog(
+            chats = allChats,
+            onSelectChat = { targetChat ->
+                viewModel.forwardMessage(src, targetChat.id)
+                forwardTarget = null
+                Toast.makeText(context, "Forwarded to ${targetChat.peerName}", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { forwardTarget = null },
+        )
+    }
+}
+
+@Composable
+private fun VoiceRecordingBar(
+    elapsedMs: Long,
+    amplitudes: List<Float>,
+    onCancel: () -> Unit,
+    onSend: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 6.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onCancel) {
+                Icon(Icons.Rounded.Delete, contentDescription = "Cancel recording", tint = BlikPalette.DangerRed)
+            }
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(BlikPalette.DangerRed),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = MediaStorageHelper.formatDuration(elapsedMs),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.width(10.dp))
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(26.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val slots = 20
+                for (i in 0 until slots) {
+                    val v = amplitudes.getOrElse(amplitudes.size - slots + i) { 0.14f }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height((24f * v).dp.coerceAtLeast(4.dp))
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(BlikPalette.TurquoisePrimary),
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(BlikPalette.TurquoisePrimary)
+                    .blikSpringClickable(onClick = onSend),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send voice", tint = Color.Black)
+            }
+        }
     }
 }
 
@@ -547,10 +914,19 @@ fun ChatDetailScreen(
 @Composable
 private fun MessageBubbleRow(
     msg: MessageEntity,
+    highlighted: Boolean,
     onDoubleTapBlink: () -> Unit,
     onOpenFlash: () -> Unit,
+    onOpenPhoto: () -> Unit,
+    onOpenVideo: () -> Unit,
+    onOpenFile: () -> Unit,
+    onOpenLocation: () -> Unit,
+    onOpenContact: () -> Unit,
+    onJumpToReply: (String) -> Unit,
     onVotePoll: (String) -> Unit,
     onReply: () -> Unit,
+    onEdit: () -> Unit,
+    onForward: () -> Unit,
     onCopy: () -> Unit,
     onPin: () -> Unit,
     onDelete: () -> Unit,
@@ -564,7 +940,15 @@ private fun MessageBubbleRow(
         SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(msg.createdAtEpochMs))
     }
 
-    val bubbleColor = if (msg.isOutgoing) blikColors.outgoingBubble else blikColors.incomingBubble
+    val bubbleColor = when {
+        highlighted -> BlikPalette.TurquoiseDeep
+        msg.isOutgoing -> blikColors.outgoingBubble
+        else -> blikColors.incomingBubble
+    }
+    val textColor = if (msg.isOutgoing || highlighted) blikColors.onOutgoingBubble else blikColors.onIncomingBubble
+    val metaColor = if (msg.isOutgoing || highlighted) blikColors.outgoingMeta else blikColors.incomingMeta
+    val replyBg = if (msg.isOutgoing) blikColors.outgoingReplyBg else blikColors.incomingReplyBg
+
     val bubbleShape = RoundedCornerShape(
         topStart = 18.dp,
         topEnd = 18.dp,
@@ -579,11 +963,18 @@ private fun MessageBubbleRow(
         Column(horizontalAlignment = if (msg.isOutgoing) Alignment.End else Alignment.Start) {
             Surface(
                 modifier = Modifier
-                    .widthIn(max = 300.dp)
+                    .widthIn(max = 304.dp)
                     .testTag("message_bubble_${msg.id}")
                     .combinedClickable(
                         onClick = {
-                            if (msg.contentType == "flash" && !msg.viewed) onOpenFlash()
+                            when (msg.contentType) {
+                                "flash" -> if (!msg.viewed) onOpenFlash()
+                                "image" -> onOpenPhoto()
+                                "video" -> onOpenVideo()
+                                "file" -> onOpenFile()
+                                "location" -> onOpenLocation()
+                                "contact" -> onOpenContact()
+                            }
                         },
                         onDoubleClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -596,17 +987,22 @@ private fun MessageBubbleRow(
                     ),
                 shape = bubbleShape,
                 color = bubbleColor,
+                contentColor = textColor,
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     if (!msg.replyPreview.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
-                            modifier = Modifier.fillMaxWidth(),
+                            color = replyBg,
+                            contentColor = textColor,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { msg.replyToId?.let(onJumpToReply) },
                         ) {
                             Text(
                                 text = msg.replyPreview ?: "",
                                 style = MaterialTheme.typography.bodySmall,
+                                color = textColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -617,63 +1013,55 @@ private fun MessageBubbleRow(
 
                     when (msg.contentType) {
                         "sticker" -> Text(msg.plaintextPreview, fontSize = 52.sp)
+                        "image" -> ImageMessageContent(msg = msg, textColor = textColor, onOpenFullScreen = onOpenPhoto)
+                        "video" -> VideoMessageContent(msg = msg, textColor = textColor, onOpenPlayer = onOpenVideo)
+                        "round_video" -> RoundVideoBubbleContent(msg = msg, onFallbackOpen = onOpenVideo)
+                        "voice" -> VoiceBubbleContent(msg = msg, textColor = textColor, metaColor = metaColor)
+                        "audio" -> AudioTrackBubbleContent(msg = msg, textColor = textColor, metaColor = metaColor)
+                        "file" -> FileBubbleContent(msg = msg, textColor = textColor, metaColor = metaColor, onOpen = onOpenFile)
+                        "gif" -> GifBubbleContent(msg = msg)
 
                         "flash" -> {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Rounded.FlashOn,
-                                    contentDescription = "Flash",
-                                    tint = BlikPalette.TurquoisePrimary,
-                                )
+                                Icon(Icons.Rounded.FlashOn, contentDescription = "Flash", tint = BlikPalette.TurquoisePrimary)
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = if (msg.viewed) "Flash viewed & shredded" else "Tap to view Flash (5s)",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = textColor,
                                 )
                             }
                         }
 
-                        "voice" -> VoiceBubbleContent(uri = msg.mediaUri, durationMs = msg.durationMs)
-
-                        "round_video" -> {
-                            Box(
-                                modifier = Modifier
-                                    .size(160.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF0A2422))
-                                    .border(2.dp, BlikPalette.TurquoisePrimary, CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Play Round Video", tint = Color.White, modifier = Modifier.size(44.dp))
-                            }
-                        }
-
                         "location" -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable(onClick = onOpenLocation),
+                            ) {
                                 Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = BlikPalette.TurquoisePrimary)
                                 Spacer(Modifier.width(8.dp))
-                                Text(msg.plaintextPreview, style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-
-                        "file" -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.InsertDriveFile, contentDescription = null, tint = BlikPalette.TurquoisePrimary)
-                                Spacer(Modifier.width(8.dp))
-                                Column {
-                                    Text(msg.fileName ?: "File", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
-                                    Text("${msg.fileSizeBytes / 1024} KB • AES-256-GCM", style = MaterialTheme.typography.bodySmall)
-                                }
+                                Text(msg.plaintextPreview, style = MaterialTheme.typography.bodyMedium, color = textColor)
                             }
                         }
 
                         "contact" -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.clickable(onClick = onOpenContact),
+                            ) {
                                 Icon(Icons.Rounded.Person, contentDescription = null, tint = BlikPalette.TurquoisePrimary)
                                 Spacer(Modifier.width(8.dp))
                                 Column {
-                                    Text(msg.contactName ?: "Contact", style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
-                                    Text(msg.contactBid ?: "", style = MaterialTheme.typography.bodySmall, color = BlikPalette.TurquoisePrimary)
+                                    Text(
+                                        text = msg.contactName ?: "Contact",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = textColor,
+                                    )
+                                    Text(
+                                        text = msg.contactBid ?: "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = BlikPalette.TurquoisePrimary,
+                                    )
                                 }
                             }
                         }
@@ -684,20 +1072,25 @@ private fun MessageBubbleRow(
                             }
                             if (poll != null) {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(poll.question, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
+                                    Text(
+                                        text = poll.question,
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = textColor,
+                                    )
                                     poll.options.forEach { opt ->
                                         Surface(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clickable { onVotePoll(opt.id) },
                                             shape = RoundedCornerShape(BlikRadius.sm),
-                                            color = if (opt.selectedByMe) BlikPalette.TurquoisePrimary.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surface,
+                                            color = if (opt.selectedByMe) BlikPalette.TurquoisePrimary.copy(alpha = 0.28f)
+                                            else MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                             ) {
-                                                Text(opt.text, style = MaterialTheme.typography.bodySmall)
+                                                Text(opt.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                                                 Text("${opt.votes}", style = MaterialTheme.typography.bodySmall, color = BlikPalette.TurquoisePrimary)
                                             }
                                         }
@@ -706,17 +1099,26 @@ private fun MessageBubbleRow(
                             }
                         }
 
-                        "missed_call" -> {
+                        "call", "missed_call" -> {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(msg.plaintextPreview, style = MaterialTheme.typography.bodyMedium)
+                                Icon(
+                                    imageVector = Icons.Rounded.Call,
+                                    contentDescription = null,
+                                    tint = if (msg.contentType == "missed_call") BlikPalette.DangerRed else BlikPalette.TurquoisePrimary,
+                                    modifier = Modifier.size(18.dp),
+                                )
                                 Spacer(Modifier.width(8.dp))
-                                TextButton(onClick = onCallBack) {
-                                    Text("Call back", color = BlikPalette.TurquoisePrimary)
+                                Text(msg.plaintextPreview, style = MaterialTheme.typography.bodyMedium, color = textColor)
+                                if (msg.contentType == "missed_call") {
+                                    Spacer(Modifier.width(6.dp))
+                                    TextButton(onClick = onCallBack) {
+                                        Text("Call back", color = BlikPalette.TurquoisePrimary)
+                                    }
                                 }
                             }
                         }
 
-                        else -> Text(msg.plaintextPreview, style = MaterialTheme.typography.bodyLarge)
+                        else -> Text(msg.plaintextPreview, style = MaterialTheme.typography.bodyLarge, color = textColor)
                     }
 
                     Spacer(Modifier.height(4.dp))
@@ -725,24 +1127,31 @@ private fun MessageBubbleRow(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        if (msg.isEdited) {
+                            Text(
+                                text = stringResource(R.string.chats_edited),
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, fontStyle = FontStyle.Italic),
+                                color = metaColor,
+                            )
+                        }
                         if (msg.expiresAtEpochMs != null) {
                             Icon(
                                 imageVector = Icons.Rounded.Schedule,
                                 contentDescription = "Disappearing",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = metaColor,
                                 modifier = Modifier.size(12.dp),
                             )
                         }
                         Text(
                             text = timeLabel,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = metaColor,
                         )
                         if (msg.isOutgoing) {
                             Icon(
                                 imageVector = if (msg.state == "sent" || msg.state == "pending") Icons.Rounded.Done else Icons.Rounded.DoneAll,
                                 contentDescription = msg.state,
-                                tint = if (msg.state == "read") BlikPalette.TurquoisePrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (msg.state == "read") BlikPalette.TurquoiseActive else metaColor,
                                 modifier = Modifier.size(14.dp),
                             )
                         }
@@ -767,81 +1176,39 @@ private fun MessageBubbleRow(
 
             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                 DropdownMenuItem(text = { Text("Blink ⚡") }, onClick = { onDoubleTapBlink(); showMenu = false })
-                DropdownMenuItem(text = { Text("Reply") }, onClick = { onReply(); showMenu = false })
-                DropdownMenuItem(text = { Text("Copy") }, onClick = { onCopy(); showMenu = false })
-                DropdownMenuItem(text = { Text(if (msg.isPinned) "Unpin" else "Pin") }, onClick = { onPin(); showMenu = false })
-                DropdownMenuItem(text = { Text("Delete", color = BlikPalette.DangerRed) }, onClick = { onDelete(); showMenu = false })
+                DropdownMenuItem(
+                    text = { Text("Reply") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Reply, contentDescription = null) },
+                    onClick = { onReply(); showMenu = false },
+                )
+                if (msg.isOutgoing && msg.contentType == "text") {
+                    DropdownMenuItem(
+                        text = { Text("Edit") },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
+                        onClick = { onEdit(); showMenu = false },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text("Forward") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Forward, contentDescription = null) },
+                    onClick = { onForward(); showMenu = false },
+                )
+                DropdownMenuItem(
+                    text = { Text("Copy") },
+                    leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                    onClick = { onCopy(); showMenu = false },
+                )
+                DropdownMenuItem(
+                    text = { Text(if (msg.isPinned) "Unpin" else "Pin") },
+                    leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
+                    onClick = { onPin(); showMenu = false },
+                )
+                DropdownMenuItem(
+                    text = { Text("Delete", color = BlikPalette.DangerRed) },
+                    leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = BlikPalette.DangerRed) },
+                    onClick = { onDelete(); showMenu = false },
+                )
             }
-        }
-    }
-}
-
-@Composable
-private fun VoiceBubbleContent(uri: String?, durationMs: Long) {
-    val context = LocalContext.current
-    var playing by remember { mutableStateOf(false) }
-    var speed by remember { mutableFloatStateOf(1.0f) }
-
-    val player = remember(uri) {
-        if (uri != null) {
-            runCatching {
-                ExoPlayer.Builder(context).build().apply {
-                    setMediaItem(MediaItem.fromUri(uri))
-                    prepare()
-                }
-            }.getOrNull()
-        } else {
-            null
-        }
-    }
-
-    DisposableEffect(player) {
-        onDispose { player?.release() }
-    }
-
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(
-            onClick = {
-                player?.let {
-                    if (playing) {
-                        it.pause()
-                        playing = false
-                    } else {
-                        it.setPlaybackSpeed(speed)
-                        it.play()
-                        playing = true
-                    }
-                }
-            },
-            modifier = Modifier.size(36.dp),
-        ) {
-            Icon(
-                imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = "Play voice",
-                tint = BlikPalette.TurquoisePrimary,
-            )
-        }
-        Spacer(Modifier.width(6.dp))
-        Text("${(durationMs / 1000).coerceAtLeast(1)}s", style = MaterialTheme.typography.bodySmall)
-        Spacer(Modifier.width(10.dp))
-        Surface(
-            modifier = Modifier.clickable {
-                speed = when (speed) {
-                    1.0f -> 1.5f
-                    1.5f -> 2.0f
-                    else -> 1.0f
-                }
-                player?.setPlaybackSpeed(speed)
-            },
-            shape = RoundedCornerShape(BlikRadius.pill),
-            color = BlikPalette.TurquoisePrimary.copy(alpha = 0.18f),
-        ) {
-            Text(
-                text = "${speed}x",
-                style = MaterialTheme.typography.bodySmall,
-                color = BlikPalette.TurquoisePrimary,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            )
         }
     }
 }
@@ -864,11 +1231,20 @@ private fun FlashMessageViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.94f))
+                .background(Color.Black.copy(alpha = 0.96f))
                 .clickable(onClick = onShredAndClose)
                 .padding(24.dp),
             contentAlignment = Alignment.Center,
         ) {
+            if (!message.mediaUri.isNullOrBlank()) {
+                AsyncImage(
+                    model = message.mediaUri,
+                    contentDescription = "Flash Media",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -892,20 +1268,22 @@ private fun FlashMessageViewerDialog(
                 )
             }
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Rounded.FlashOn, contentDescription = null, tint = BlikPalette.TurquoisePrimary, modifier = Modifier.size(40.dp))
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    text = message.plaintextPreview,
-                    color = Color.White,
-                    style = MaterialTheme.typography.headlineMedium,
-                )
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "View-once Flash • Self-destructs on close",
-                    color = BlikPalette.MutedGray,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            if (message.mediaUri.isNullOrBlank()) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Rounded.FlashOn, contentDescription = null, tint = BlikPalette.TurquoisePrimary, modifier = Modifier.size(40.dp))
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = message.plaintextPreview,
+                        color = Color.White,
+                        style = MaterialTheme.typography.headlineMedium,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "View-once Flash • Self-destructs on close",
+                        color = BlikPalette.MutedGray,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
     }

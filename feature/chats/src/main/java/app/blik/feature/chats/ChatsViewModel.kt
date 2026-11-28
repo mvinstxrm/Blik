@@ -2,6 +2,7 @@ package app.blik.feature.chats
 
 import android.content.Context
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -90,6 +91,12 @@ class ChatsViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val archivedChats: StateFlow<List<ChatEntity>> = chatRepository.archivedChats.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        emptyList(),
+    )
+
     val moments: StateFlow<List<MomentEntity>> = chatRepository.observeMoments().stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
@@ -146,6 +153,11 @@ class ChatsViewModel(
     fun observeMessages(chatId: String): Flow<List<MessageEntity>> = chatRepository.observeMessages(chatId)
     fun getSafetyNumber(): String = settingsRepository.getSafetyNumber()
 
+    suspend fun openOrCreateChat(contact: ContactEntity): String = chatRepository.openOrCreateChat(contact)
+
+    suspend fun openOrCreateChatByPeer(peerName: String, peerBid: String): String =
+        chatRepository.openOrCreateChatByPeer(peerName = peerName, peerBid = peerBid)
+
     fun sendText(chatId: String, text: String, replyTo: MessageEntity? = null, flash: Boolean = false) {
         if (text.isBlank()) return
         viewModelScope.launch {
@@ -159,12 +171,26 @@ class ChatsViewModel(
         }
     }
 
+    fun editMessage(messageId: String, newText: String) {
+        if (newText.isBlank()) return
+        viewModelScope.launch {
+            chatRepository.editMessage(messageId, newText)
+        }
+    }
+
+    fun forwardMessage(source: MessageEntity, targetChatId: String) {
+        viewModelScope.launch {
+            chatRepository.forwardMessage(source, targetChatId)
+        }
+    }
+
     fun sendSticker(chatId: String, sticker: String) {
         viewModelScope.launch {
             chatRepository.sendMessage(
                 chatId = chatId,
                 plaintext = sticker,
                 contentType = "sticker",
+                forceViewOnce = false,
             )
         }
     }
@@ -176,39 +202,106 @@ class ChatsViewModel(
                 plaintext = gif.title,
                 contentType = "gif",
                 mediaUri = gif.mp4Url,
+                forceViewOnce = false,
             )
         }
     }
 
-    fun sendMedia(chatId: String, uri: String, isRoundVideo: Boolean = false, flash: Boolean = false) {
+    fun sendPickedMedia(chatId: String, context: Context, uris: List<Uri>, flash: Boolean = false) {
         viewModelScope.launch {
+            uris.forEach { uri ->
+                val persisted = MediaStorageHelper.persistPickedUri(context, uri)
+                if (persisted != null) {
+                    chatRepository.sendMessage(
+                        chatId = chatId,
+                        plaintext = persisted.displayName,
+                        contentType = if (flash) "flash" else persisted.contentType,
+                        mediaUri = persisted.localUri,
+                        mimeType = persisted.mimeType,
+                        durationMs = persisted.durationMs,
+                        fileName = persisted.displayName,
+                        fileSizeBytes = persisted.sizeBytes,
+                        forceViewOnce = flash,
+                    )
+                }
+            }
+        }
+    }
+
+    fun sendPickedAudio(chatId: String, context: Context, uri: Uri) {
+        viewModelScope.launch {
+            val persisted = MediaStorageHelper.persistPickedUri(context, uri, forcedType = "audio")
+            if (persisted != null) {
+                chatRepository.sendMessage(
+                    chatId = chatId,
+                    plaintext = persisted.displayName,
+                    contentType = "audio",
+                    mediaUri = persisted.localUri,
+                    mimeType = persisted.mimeType,
+                    durationMs = persisted.durationMs,
+                    fileName = persisted.displayName,
+                    fileSizeBytes = persisted.sizeBytes,
+                    forceViewOnce = false,
+                )
+            }
+        }
+    }
+
+    fun sendPickedFile(chatId: String, context: Context, uri: Uri) {
+        viewModelScope.launch {
+            val persisted = MediaStorageHelper.persistPickedUri(context, uri, forcedType = "file")
+            if (persisted != null && persisted.sizeBytes <= 100L * 1024L * 1024L) {
+                chatRepository.sendMessage(
+                    chatId = chatId,
+                    plaintext = persisted.displayName,
+                    contentType = "file",
+                    mediaUri = persisted.localUri,
+                    mimeType = persisted.mimeType,
+                    fileName = persisted.displayName,
+                    fileSizeBytes = persisted.sizeBytes,
+                    forceViewOnce = false,
+                )
+            }
+        }
+    }
+
+    fun sendCapturedPhoto(chatId: String, file: File, flash: Boolean = false) {
+        viewModelScope.launch {
+            if (!file.exists()) return@launch
             chatRepository.sendMessage(
                 chatId = chatId,
-                plaintext = when {
-                    flash -> "Flash Photo"
-                    isRoundVideo -> "Round Video Message"
-                    else -> "Encrypted Photo/Video"
-                },
-                contentType = when {
-                    flash -> "flash"
-                    isRoundVideo -> "round_video"
-                    else -> "video"
-                },
-                mediaUri = uri,
+                plaintext = if (flash) "Flash Photo" else "Photo",
+                contentType = if (flash) "flash" else "image",
+                mediaUri = file.toURI().toString(),
+                mimeType = "image/jpeg",
+                fileName = file.name,
+                fileSizeBytes = file.length(),
                 forceViewOnce = flash,
             )
         }
     }
 
-    fun sendFile(chatId: String, uri: String, fileName: String, sizeBytes: Long) {
+    fun sendRecordedVideo(chatId: String, file: File, durationMs: Long, isRoundVideo: Boolean, flash: Boolean = false) {
         viewModelScope.launch {
+            if (!file.exists()) return@launch
             chatRepository.sendMessage(
                 chatId = chatId,
-                plaintext = fileName,
-                contentType = "file",
-                mediaUri = uri,
-                fileName = fileName,
-                fileSizeBytes = sizeBytes,
+                plaintext = when {
+                    isRoundVideo -> "Video message (${(durationMs / 1000L).coerceAtLeast(1L)}s)"
+                    flash -> "Flash Video"
+                    else -> "Video (${(durationMs / 1000L).coerceAtLeast(1L)}s)"
+                },
+                contentType = when {
+                    isRoundVideo -> "round_video"
+                    flash -> "flash"
+                    else -> "video"
+                },
+                mediaUri = file.toURI().toString(),
+                mimeType = "video/mp4",
+                durationMs = durationMs.coerceAtLeast(1000L),
+                fileName = file.name,
+                fileSizeBytes = file.length(),
+                forceViewOnce = flash,
             )
         }
     }
@@ -221,6 +314,7 @@ class ChatsViewModel(
                 contentType = "location",
                 locationLat = lat,
                 locationLng = lng,
+                forceViewOnce = false,
             )
         }
     }
@@ -239,18 +333,21 @@ class ChatsViewModel(
                 plaintext = "Poll: ${poll.question}",
                 contentType = "poll",
                 pollData = poll,
+                forceViewOnce = false,
             )
         }
     }
 
     fun sendContact(chatId: String, contact: ContactEntity) {
         viewModelScope.launch {
+            val handle = contact.bID.ifBlank { contact.phoneNumber ?: contact.id }
             chatRepository.sendMessage(
                 chatId = chatId,
-                plaintext = "${contact.nickname} (${contact.bID})",
+                plaintext = "${contact.nickname} ($handle)",
                 contentType = "contact",
-                contactBid = contact.bID,
+                contactBid = handle,
                 contactName = contact.nickname,
+                forceViewOnce = false,
             )
         }
     }
@@ -270,7 +367,8 @@ class ChatsViewModel(
             mr.setAudioSource(MediaRecorder.AudioSource.MIC)
             mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            mr.setAudioEncodingBitRate(32_000)
+            mr.setAudioEncodingBitRate(48_000)
+            mr.setAudioSamplingRate(44_100)
             mr.setAudioChannels(1)
             mr.setOutputFile(out.absolutePath)
             mr.prepare()
@@ -280,25 +378,30 @@ class ChatsViewModel(
         }.getOrDefault(false)
     }
 
+    fun getVoiceAmplitudeNormalized(): Float {
+        val amp = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0)
+        return (amp / 22000f).coerceIn(0.08f, 1.0f)
+    }
+
     fun stopAndSendVoice(chatId: String, send: Boolean) {
         val file = currentVoiceFile
         val duration = (System.currentTimeMillis() - recordStartEpochMs).coerceAtLeast(1000L)
-        runCatching {
-            recorder?.stop()
-        }
-        runCatching {
-            recorder?.release()
-        }
+        runCatching { recorder?.stop() }
+        runCatching { recorder?.release() }
         recorder = null
         currentVoiceFile = null
-        if (send && file != null && file.exists()) {
+        if (send && file != null && file.exists() && file.length() > 0L) {
             viewModelScope.launch {
                 chatRepository.sendMessage(
                     chatId = chatId,
                     plaintext = "Voice message (${duration / 1000}s)",
                     contentType = "voice",
                     mediaUri = file.toURI().toString(),
+                    mimeType = "audio/mp4",
                     durationMs = duration,
+                    fileName = file.name,
+                    fileSizeBytes = file.length(),
+                    forceViewOnce = false,
                 )
             }
         } else {
@@ -322,20 +425,34 @@ class ChatsViewModel(
     fun muteChat(chatId: String, muted: Boolean) = viewModelScope.launch { chatRepository.toggleChatMute(chatId, muted) }
     fun markRead(chatId: String) = viewModelScope.launch { chatRepository.markChatRead(chatId) }
     fun archiveChat(chatId: String) = viewModelScope.launch { chatRepository.archiveChat(chatId) }
+    fun unarchiveChat(chatId: String) = viewModelScope.launch { chatRepository.unarchiveChat(chatId) }
     fun deleteChat(chatId: String) = viewModelScope.launch { chatRepository.deleteChat(chatId) }
 
     fun pinMessage(id: String, pinned: Boolean) = viewModelScope.launch { chatRepository.toggleMessagePin(id, pinned) }
     fun deleteMessage(id: String) = viewModelScope.launch { chatRepository.deleteMessage(id) }
 
-    fun addMoment(caption: String, mediaUri: String? = null) {
+    fun addMoment(caption: String, mediaUri: String? = null, context: Context? = null) {
         if (caption.isBlank() && mediaUri == null) return
-        viewModelScope.launch { chatRepository.addMoment(caption.trim(), mediaUri) }
+        viewModelScope.launch {
+            val savedUri = if (context != null && mediaUri != null) {
+                runCatching {
+                    MediaStorageHelper.persistPickedUri(context, Uri.parse(mediaUri))?.localUri ?: mediaUri
+                }.getOrDefault(mediaUri)
+            } else {
+                mediaUri
+            }
+            chatRepository.addMoment(caption.trim(), savedUri)
+        }
     }
 
     fun markMomentViewed(id: String) = viewModelScope.launch { chatRepository.markMomentViewed(id) }
 
     fun recordMissedCall(chatId: String, type: String) = viewModelScope.launch {
         chatRepository.recordMissedCall(chatId, type)
+    }
+
+    fun recordCallSummary(chatId: String, isVideo: Boolean, missed: Boolean, durationSec: Int) = viewModelScope.launch {
+        chatRepository.recordCallSummary(chatId, isVideo, missed, durationSec)
     }
 
     fun searchGifs(query: String) {

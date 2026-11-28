@@ -18,10 +18,10 @@ object BlikPalette {
     val LightDivider = Color(0xFFE5E5EA)
 
     val MutedGray = Color(0xFF8E8E93)
-    val OutgoingBubbleLight = Color(0xFFD6F6F2)
-    val OutgoingBubbleDark = Color(0xFF0B3833)
-    val IncomingBubbleLight = Color(0xFFF0F1F4)
-    val IncomingBubbleDark = Color(0xFF161618)
+    val OutgoingBubbleLight = Color(0xFF008C7E)
+    val OutgoingBubbleDark = Color(0xFF0A4D46)
+    val IncomingBubbleLight = Color(0xFFFFFFFF)
+    val IncomingBubbleDark = Color(0xFF1A1D21)
 
     val DangerRed = Color(0xFFFF453A)
     val WarningAmber = Color(0xFFFF9F0A)

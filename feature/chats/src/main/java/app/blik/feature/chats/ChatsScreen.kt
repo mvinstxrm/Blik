@@ -5,7 +5,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -36,7 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,11 +42,15 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.MarkChatRead
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,6 +61,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -70,23 +74,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -99,7 +104,9 @@ import app.blik.core.ui.components.BlikWordmark
 import app.blik.core.ui.components.blikSpringClickable
 import app.blik.core.ui.theme.BlikPalette
 import app.blik.core.ui.theme.BlikRadius
+import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -114,7 +121,11 @@ fun ChatsScreen(
     onNewChat: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val chats by viewModel.chats.collectAsStateWithLifecycle()
+    val archivedChats by viewModel.archivedChats.collectAsStateWithLifecycle()
+    val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val moments by viewModel.moments.collectAsStateWithLifecycle()
@@ -124,6 +135,8 @@ fun ChatsScreen(
     var searchFocused by remember { mutableStateOf(false) }
     var activeMoment by remember { mutableStateOf<MomentEntity?>(null) }
     var showCreateMoment by remember { mutableStateOf(false) }
+    var showNewChatSheet by remember { mutableStateOf(false) }
+    var showArchived by remember { mutableStateOf(false) }
     var contextMenuChatId by remember { mutableStateOf<String?>(null) }
 
     val searchHorizontalPad by animateDpAsState(
@@ -178,12 +191,12 @@ fun ChatsScreen(
                                 Spacer(Modifier.width(8.dp))
                             }
                             IconButton(
-                                onClick = onNewChat,
+                                onClick = { showNewChatSheet = true },
                                 modifier = Modifier.testTag("new_chat_button"),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.AddComment,
-                                    contentDescription = "New Chat",
+                                    contentDescription = stringResource(R.string.chats_new_chat),
                                     tint = BlikPalette.TurquoisePrimary,
                                 )
                             }
@@ -239,6 +252,55 @@ fun ChatsScreen(
                     )
                 }
 
+                // Collapsible Archived Chats row
+                if (archivedChats.isNotEmpty() && searchQuery.isBlank()) {
+                    item {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .clickable { showArchived = !showArchived },
+                            shape = RoundedCornerShape(BlikRadius.md),
+                            color = MaterialTheme.colorScheme.surface,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Archive, contentDescription = null, tint = BlikPalette.TurquoisePrimary)
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = stringResource(R.string.chats_archived_header, archivedChats.size),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    imageVector = if (showArchived) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    if (showArchived) {
+                        items(archivedChats, key = { "arch_${it.id}" }) { chat ->
+                            Box(modifier = Modifier.animateItem()) {
+                                ChatRowItem(
+                                    chat = chat,
+                                    onClick = { onOpenChat(chat.id) },
+                                    onLongClick = { contextMenuChatId = chat.id },
+                                )
+                                ChatContextMenu(
+                                    chat = chat,
+                                    expanded = contextMenuChatId == chat.id,
+                                    onDismiss = { contextMenuChatId = null },
+                                    viewModel = viewModel,
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (chats.isEmpty()) {
                     item {
                         Column(
@@ -258,6 +320,17 @@ fun ChatsScreen(
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            Spacer(Modifier.height(14.dp))
+                            Button(
+                                onClick = { showNewChatSheet = true },
+                                shape = RoundedCornerShape(BlikRadius.md),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = BlikPalette.TurquoisePrimary,
+                                    contentColor = Color.Black,
+                                ),
+                            ) {
+                                Text(stringResource(R.string.chats_new_chat))
+                            }
                         }
                     }
                 } else {
@@ -268,59 +341,12 @@ fun ChatsScreen(
                                 onClick = { onOpenChat(chat.id) },
                                 onLongClick = { contextMenuChatId = chat.id },
                             )
-                            DropdownMenu(
+                            ChatContextMenu(
+                                chat = chat,
                                 expanded = contextMenuChatId == chat.id,
-                                onDismissRequest = { contextMenuChatId = null },
-                            ) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            stringResource(
-                                                if (chat.isPinned) R.string.chats_action_unpin else R.string.chats_action_pin,
-                                            ),
-                                        )
-                                    },
-                                    leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
-                                    onClick = {
-                                        viewModel.pinChat(chat.id, !chat.isPinned)
-                                        contextMenuChatId = null
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.chats_action_mute)) },
-                                    leadingIcon = { Icon(Icons.Rounded.NotificationsOff, contentDescription = null) },
-                                    onClick = {
-                                        viewModel.muteChat(chat.id, !chat.isMuted)
-                                        contextMenuChatId = null
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.chats_action_mark_read)) },
-                                    leadingIcon = { Icon(Icons.Rounded.MarkChatRead, contentDescription = null) },
-                                    onClick = {
-                                        viewModel.markRead(chat.id)
-                                        contextMenuChatId = null
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.chats_action_archive)) },
-                                    leadingIcon = { Icon(Icons.Rounded.Archive, contentDescription = null) },
-                                    onClick = {
-                                        viewModel.archiveChat(chat.id)
-                                        contextMenuChatId = null
-                                    },
-                                )
-                                if (!chat.isSystemChannel) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.chats_action_delete), color = BlikPalette.DangerRed) },
-                                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = BlikPalette.DangerRed) },
-                                        onClick = {
-                                            viewModel.deleteChat(chat.id)
-                                            contextMenuChatId = null
-                                        },
-                                    )
-                                }
-                            }
+                                onDismiss = { contextMenuChatId = null },
+                                viewModel = viewModel,
+                            )
                         }
                     }
                 }
@@ -359,6 +385,94 @@ fun ChatsScreen(
         }
     }
 
+    if (showNewChatSheet) {
+        ModalBottomSheet(onDismissRequest = { showNewChatSheet = false }) {
+            var contactQuery by remember { mutableStateOf("") }
+            val filtered = remember(contacts, contactQuery) {
+                if (contactQuery.isBlank()) contacts
+                else contacts.filter {
+                    it.nickname.contains(contactQuery, ignoreCase = true) ||
+                        it.bID.contains(contactQuery, ignoreCase = true) ||
+                        (it.phoneNumber?.contains(contactQuery, ignoreCase = true) == true)
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            ) {
+                Text(stringResource(R.string.chats_new_chat), style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = contactQuery,
+                    onValueChange = { contactQuery = it },
+                    placeholder = { Text(stringResource(R.string.people_search_hint)) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(BlikRadius.pill),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+                if (filtered.isEmpty()) {
+                    OutlinedButton(
+                        onClick = {
+                            showNewChatSheet = false
+                            onNewChat()
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(BlikRadius.md),
+                    ) {
+                        Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = BlikPalette.TurquoisePrimary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.people_add_bid_title))
+                    }
+                    Spacer(Modifier.height(20.dp))
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.height(320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(filtered, key = { it.id }) { contact ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        scope.launch {
+                                            val chatId = viewModel.openOrCreateChat(contact)
+                                            showNewChatSheet = false
+                                            onOpenChat(chatId)
+                                        }
+                                    },
+                                shape = RoundedCornerShape(BlikRadius.md),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    BlikAvatar(
+                                        name = contact.nickname,
+                                        avatarUrl = contact.avatarUrl,
+                                        size = 44.dp,
+                                        isVerified = contact.isOnBlik,
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text(contact.nickname, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold))
+                                        val handle = contact.bID.ifBlank { contact.phoneNumber.orEmpty() }
+                                        if (handle.isNotBlank()) {
+                                            Text(handle, style = MaterialTheme.typography.bodySmall, color = BlikPalette.TurquoisePrimary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     activeMoment?.let { moment ->
         MomentViewerDialog(
             moment = moment,
@@ -370,10 +484,84 @@ fun ChatsScreen(
         CreateMomentDialog(
             onDismiss = { showCreateMoment = false },
             onCreate = { caption, mediaUri ->
-                viewModel.addMoment(caption, mediaUri)
+                viewModel.addMoment(caption, mediaUri, context)
                 showCreateMoment = false
             },
         )
+    }
+}
+
+@Composable
+private fun ChatContextMenu(
+    chat: ChatEntity,
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    viewModel: ChatsViewModel,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+    ) {
+        DropdownMenuItem(
+            text = {
+                Text(
+                    stringResource(
+                        if (chat.isPinned) R.string.chats_action_unpin else R.string.chats_action_pin,
+                    ),
+                )
+            },
+            leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
+            onClick = {
+                viewModel.pinChat(chat.id, !chat.isPinned)
+                onDismiss()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.chats_action_mute)) },
+            leadingIcon = { Icon(Icons.Rounded.NotificationsOff, contentDescription = null) },
+            onClick = {
+                viewModel.muteChat(chat.id, !chat.isMuted)
+                onDismiss()
+            },
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.chats_action_mark_read)) },
+            leadingIcon = { Icon(Icons.Rounded.MarkChatRead, contentDescription = null) },
+            onClick = {
+                viewModel.markRead(chat.id)
+                onDismiss()
+            },
+        )
+        DropdownMenuItem(
+            text = {
+                Text(
+                    stringResource(
+                        if (chat.isArchived) R.string.chats_action_unarchive else R.string.chats_action_archive,
+                    ),
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    if (chat.isArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                    contentDescription = null,
+                )
+            },
+            onClick = {
+                if (chat.isArchived) viewModel.unarchiveChat(chat.id)
+                else viewModel.archiveChat(chat.id)
+                onDismiss()
+            },
+        )
+        if (!chat.isSystemChannel) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.chats_action_delete), color = BlikPalette.DangerRed) },
+                leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = BlikPalette.DangerRed) },
+                onClick = {
+                    viewModel.deleteChat(chat.id)
+                    onDismiss()
+                },
+            )
+        }
     }
 }
 
@@ -514,6 +702,7 @@ private fun ChatRowItem(
                     Text(
                         text = chat.peerName,
                         style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -604,10 +793,31 @@ private fun MomentViewerDialog(
                         listOf(Color(0xFF000000), Color(0xFF072B27), Color(0xFF000000)),
                     ),
                 )
-                .clickable(onClick = onDismiss)
-                .padding(24.dp),
+                .clickable(onClick = onDismiss),
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            if (!moment.mediaUri.isNullOrBlank()) {
+                AsyncImage(
+                    model = moment.mediaUri,
+                    contentDescription = moment.caption,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent, Color.Black.copy(alpha = 0.7f)),
+                            ),
+                        ),
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+            ) {
                 LinearProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.fillMaxWidth().height(3.dp),
@@ -624,12 +834,16 @@ private fun MomentViewerDialog(
                     }
                 }
             }
-            Text(
-                text = moment.caption,
-                color = Color.White,
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.align(Alignment.Center),
-            )
+            if (moment.caption.isNotBlank()) {
+                Text(
+                    text = moment.caption,
+                    color = Color.White,
+                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier
+                        .align(if (moment.mediaUri.isNullOrBlank()) Alignment.Center else Alignment.BottomCenter)
+                        .padding(28.dp),
+                )
+            }
         }
     }
 }

@@ -181,19 +181,25 @@ class MainActivity : AppCompatActivity() {
                 themeMode = loadedPrefs.themeMode,
                 fontScale = loadedPrefs.fontScale,
             ) {
-                if (!unlocked && loadedPrefs.isLoggedIn) {
-                    BiometricLockGate(
-                        onRequestAuth = {
-                            promptBiometric { unlocked = true }
-                        },
-                    )
-                } else {
-                    BlikRootNavHost(
-                        container = container,
-                        prefs = loadedPrefs,
-                        deepLinkChatId = deepLinkChatId,
-                        onClearDeepLink = { deepLinkChatId = null },
-                    )
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                    contentColor = MaterialTheme.colorScheme.onBackground,
+                ) {
+                    if (!unlocked && loadedPrefs.isLoggedIn) {
+                        BiometricLockGate(
+                            onRequestAuth = {
+                                promptBiometric { unlocked = true }
+                            },
+                        )
+                    } else {
+                        BlikRootNavHost(
+                            container = container,
+                            prefs = loadedPrefs,
+                            deepLinkChatId = deepLinkChatId,
+                            onClearDeepLink = { deepLinkChatId = null },
+                        )
+                    }
                 }
             }
         }
@@ -353,6 +359,11 @@ private fun BlikRootNavHost(
                             navController.navigate(RouteCall(peerName, peerBid, isVideo, route.chatId, callId))
                         }
                     },
+                    onOpenChat = { targetChatId ->
+                        if (targetChatId != route.chatId) {
+                            navController.navigate(RouteChat(targetChatId))
+                        }
+                    },
                 )
             }
 
@@ -365,8 +376,8 @@ private fun BlikRootNavHost(
                     screenSecurityEnabled = prefs.screenSecurityEnabled,
                     onEndCall = { missed, durationSec ->
                         peopleVm.updateCallOutcome(route.callId, missed, durationSec)
-                        if (missed && route.chatId.isNotBlank()) {
-                            chatsVm.recordMissedCall(route.chatId, if (route.isVideo) "video" else "voice")
+                        if (route.chatId.isNotBlank()) {
+                            chatsVm.recordCallSummary(route.chatId, route.isVideo, missed, durationSec)
                         }
                         navController.popBackStack()
                     },

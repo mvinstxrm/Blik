@@ -55,6 +55,8 @@ data class MessageEntity(
     val blinkCount: Int = 0,
     val viewOnce: Boolean = false,
     val viewed: Boolean = false,
+    val isEdited: Boolean = false,
+    val mimeType: String? = null,
     val expiresAtEpochMs: Long? = null,
     val createdAtEpochMs: Long = System.currentTimeMillis(),
 )
@@ -131,6 +133,9 @@ interface ChatDao {
     @Query("SELECT * FROM chats WHERE isArchived = 0 ORDER BY isSystemChannel DESC, isPinned DESC, lastMessageAtEpochMs DESC")
     fun observeChats(): Flow<List<ChatEntity>>
 
+    @Query("SELECT * FROM chats WHERE isArchived = 1 ORDER BY lastMessageAtEpochMs DESC")
+    fun observeArchivedChats(): Flow<List<ChatEntity>>
+
     @Query("SELECT * FROM chats WHERE id = :chatId LIMIT 1")
     fun observeChat(chatId: String): Flow<ChatEntity?>
 
@@ -184,6 +189,9 @@ interface MessageDao {
 
     @Query("UPDATE messages SET pollJson = :pollJson WHERE id = :id")
     suspend fun updatePoll(id: String, pollJson: String)
+
+    @Query("UPDATE messages SET plaintextPreview = :plaintext, ciphertextBase64 = :ciphertext, ratchetHeaderBase64 = :header, isEdited = 1 WHERE id = :id")
+    suspend fun editMessage(id: String, plaintext: String, ciphertext: String, header: String)
 
     @Query("DELETE FROM messages WHERE id = :id")
     suspend fun deleteMessage(id: String)

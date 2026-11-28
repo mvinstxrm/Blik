@@ -4,4 +4,6 @@
     <cache-path name="shared_media" path="media/" />
     <files-path name="voice_notes" path="voice/" />
     <files-path name="round_videos" path="round_videos/" />
+    <files-path name="chat_media" path="media/" />
+    <files-path name="chat_files" path="files/" />
 </paths>

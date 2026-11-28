@@ -93,9 +93,9 @@ func NewMemoryStore() *MemoryStore {
 	alertsChatID := "00000000-0000-0000-0000-00000000b11c"
 	ms.chats[alertsChatID] = models.ChatDto{
 		ID:                   alertsChatID,
-		PeerID:               "blink_alerts",
-		PeerBid:              "bID_blink_alerts",
-		PeerName:             "Blink Alerts",
+		PeerID:               "blik_alerts",
+		PeerBid:              "bID_blik",
+		PeerName:             "Blik Alerts",
 		IsSystemChannel:      true,
 		IsVerified:           true,
 		IsPinned:             true,

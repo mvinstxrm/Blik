@@ -303,6 +303,10 @@ class PeopleViewModel(
     fun deleteCallHistory(callId: String) {
         viewModelScope.launch { peopleRepository.deleteCallHistory(callId) }
     }
+
+    fun clearCallHistory() {
+        viewModelScope.launch { peopleRepository.clearCallHistory() }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -720,6 +724,16 @@ fun PeopleScreen(
                     }
                 }
             } else {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(onClick = { viewModel.clearCallHistory() }) {
+                            Text("Clear all", color = BlikPalette.DangerRed)
+                        }
+                    }
+                }
                 items(callHistory, key = { it.id }) { call ->
                     CallHistoryRowCard(
                         call = call,

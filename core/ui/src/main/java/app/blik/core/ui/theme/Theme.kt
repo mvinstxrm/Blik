@@ -22,6 +22,12 @@ data class BlikExtendedColors(
     val isDark: Boolean,
     val outgoingBubble: Color,
     val incomingBubble: Color,
+    val onOutgoingBubble: Color,
+    val onIncomingBubble: Color,
+    val outgoingMeta: Color,
+    val incomingMeta: Color,
+    val outgoingReplyBg: Color,
+    val incomingReplyBg: Color,
     val divider: Color,
     val muted: Color,
     val elevatedSurface: Color,
@@ -35,6 +41,12 @@ val LocalBlikColors = staticCompositionLocalOf {
         isDark = true,
         outgoingBubble = BlikPalette.OutgoingBubbleDark,
         incomingBubble = BlikPalette.IncomingBubbleDark,
+        onOutgoingBubble = Color.White,
+        onIncomingBubble = Color.White,
+        outgoingMeta = Color.White.copy(alpha = 0.72f),
+        incomingMeta = Color(0xFF9EA5AE),
+        outgoingReplyBg = Color.White.copy(alpha = 0.14f),
+        incomingReplyBg = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
         divider = BlikPalette.DarkDivider,
         muted = BlikPalette.MutedGray,
         elevatedSurface = BlikPalette.DarkSurfaceElevated,
@@ -106,7 +118,7 @@ fun BlikTheme(
             primary = BlikPalette.TurquoisePrimary,
             onPrimary = Color.Black,
             primaryContainer = BlikPalette.OutgoingBubbleDark,
-            onPrimaryContainer = BlikPalette.TurquoiseActive,
+            onPrimaryContainer = Color.White,
             secondary = BlikPalette.TurquoiseActive,
             onSecondary = Color.Black,
             background = background,
@@ -124,7 +136,7 @@ fun BlikTheme(
             primary = BlikPalette.TurquoisePrimary,
             onPrimary = Color.White,
             primaryContainer = BlikPalette.OutgoingBubbleLight,
-            onPrimaryContainer = BlikPalette.TurquoiseDeep,
+            onPrimaryContainer = Color.White,
             secondary = BlikPalette.TurquoiseActive,
             onSecondary = Color.Black,
             background = background,
@@ -132,17 +144,28 @@ fun BlikTheme(
             surface = surface,
             onSurface = onBackground,
             surfaceVariant = surfaceVariant,
-            onSurfaceVariant = BlikPalette.MutedGray,
+            onSurfaceVariant = Color(0xFF636E75),
             outline = outline,
             error = BlikPalette.DangerRed,
             onError = Color.White,
         )
     }
 
+    val onOutgoing = Color.White
+    val onIncoming = if (darkTheme) Color.White else Color(0xFF11181C)
+    val outgoingMeta = Color.White.copy(alpha = 0.76f)
+    val incomingMeta = if (darkTheme) Color(0xFF9EA5AE) else Color(0xFF636E75)
+
     val extendedColors = BlikExtendedColors(
         isDark = darkTheme,
         outgoingBubble = outgoingBubble,
         incomingBubble = incomingBubble,
+        onOutgoingBubble = onOutgoing,
+        onIncomingBubble = onIncoming,
+        outgoingMeta = outgoingMeta,
+        incomingMeta = incomingMeta,
+        outgoingReplyBg = Color.White.copy(alpha = 0.16f),
+        incomingReplyBg = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
         divider = outline,
         muted = BlikPalette.MutedGray,
         elevatedSurface = surfaceVariant,

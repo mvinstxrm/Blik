@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
         DeviceSessionEntity::class,
         MomentEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class BlikDatabase : RoomDatabase() {
