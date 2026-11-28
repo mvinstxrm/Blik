@@ -33,6 +33,7 @@ data class BlikUserPreferences(
     val allowPhoneSearch: Boolean = false,
     val biometricLock: Boolean = false,
     val twoStepEnabled: Boolean = false,
+    val screenSecurityEnabled: Boolean = false,
     val soundEnabled: Boolean = true,
     val vibrationEnabled: Boolean = true,
     val showPreview: Boolean = true,
@@ -80,6 +81,7 @@ class BlikPreferencesStore(private val context: Context) {
             allowPhoneSearch = p[KEY_ALLOW_PHONE_SEARCH] ?: false,
             biometricLock = p[KEY_BIOMETRIC_LOCK] ?: false,
             twoStepEnabled = p[KEY_TWO_STEP] ?: false,
+            screenSecurityEnabled = p[KEY_SCREEN_SECURITY] ?: false,
             soundEnabled = p[KEY_SOUND] ?: true,
             vibrationEnabled = p[KEY_VIBRATION] ?: true,
             showPreview = p[KEY_SHOW_PREVIEW] ?: true,
@@ -145,6 +147,10 @@ class BlikPreferencesStore(private val context: Context) {
 
     suspend fun setTwoStepEnabled(enabled: Boolean) {
         ds.edit { it[KEY_TWO_STEP] = enabled }
+    }
+
+    suspend fun setScreenSecurity(enabled: Boolean) {
+        ds.edit { it[KEY_SCREEN_SECURITY] = enabled }
     }
 
     suspend fun setNotificationPrefs(sound: Boolean, vibration: Boolean, preview: Boolean) {
@@ -228,6 +234,7 @@ class BlikPreferencesStore(private val context: Context) {
         private val KEY_ALLOW_PHONE_SEARCH = booleanPreferencesKey("allow_phone_search")
         private val KEY_BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock")
         private val KEY_TWO_STEP = booleanPreferencesKey("two_step")
+        private val KEY_SCREEN_SECURITY = booleanPreferencesKey("screen_security")
         private val KEY_SOUND = booleanPreferencesKey("sound")
         private val KEY_VIBRATION = booleanPreferencesKey("vibration")
         private val KEY_SHOW_PREVIEW = booleanPreferencesKey("show_preview")

@@ -1,11 +1,14 @@
 package app.blik.core.data
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.ContactsContract
+import androidx.core.content.ContextCompat
 import app.blik.core.crypto.AndroidSecureTokenStore
 import app.blik.core.crypto.BlikSignalCryptoProvider
 import app.blik.core.crypto.CryptoProvider
-import app.blik.core.crypto.EncryptedEnvelope
 import app.blik.core.crypto.SecureTokenStore
 import app.blik.core.network.BlikApiService
 import app.blik.core.network.BlikNetworkFactory
@@ -14,7 +17,6 @@ import app.blik.core.network.HybridMessageTransport
 import app.blik.core.network.MessageEnvelopeDto
 import app.blik.core.network.MessageTransport
 import app.blik.core.network.RegisterRequest
-import app.blik.core.network.TransportMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,6 +24,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.time.Instant
@@ -58,7 +61,7 @@ class AuthRepository(
                     phone = phone,
                     memberSinceEpochMs = System.currentTimeMillis(),
                 )
-                seedInitialWorkspace()
+                ensureWorkspaceReady()
                 wsClient.connect()
             }
             res.accountExists
@@ -99,13 +102,17 @@ class AuthRepository(
                 phone = phone,
                 memberSinceEpochMs = res.user.memberSinceEpochMs,
             )
-            seedInitialWorkspace()
+            ensureWorkspaceReady()
             wsClient.connect()
         }
     }
 
-    private suspend fun seedInitialWorkspace() {
+    suspend fun ensureWorkspaceReady() {
         val now = System.currentTimeMillis()
+        // Remove any previously seeded demo contacts/moments so only real user contacts appear
+        database.contactDao().deleteSeededFakeContacts()
+        database.momentDao().deleteFakeMoments()
+
         val alertsChatId = "chat_blink_alerts"
         val existingAlerts = database.chatDao().getChat(alertsChatId)
         if (existingAlerts == null) {
@@ -141,47 +148,6 @@ class AuthRepository(
             )
         }
 
-        // Seed curated public directory contacts & B-Moments so People / Chats / Calls are immediately testable
-        val contacts = listOf(
-            ContactEntity(
-                id = "peer_alina",
-                bID = "bID_alina_k",
-                nickname = "Alina Koroleva",
-                identityKey = "k_alina_98f2a1c4",
-                isAdded = true,
-                isOnline = true,
-                lastSeenEpochMs = now,
-            ),
-            ContactEntity(
-                id = "peer_timur",
-                bID = "bID_timur_kz",
-                nickname = "Timur Nurlanov",
-                identityKey = "k_timur_44b7e201",
-                isAdded = true,
-                isOnline = true,
-                lastSeenEpochMs = now - 120_000L,
-            ),
-            ContactEntity(
-                id = "peer_elena",
-                bID = "bID_elena_press",
-                nickname = "Elena Voronova",
-                identityKey = "k_elena_77c1d9e3",
-                isAdded = false,
-                isOnline = false,
-                lastSeenEpochMs = now - 3_600_000L,
-            ),
-            ContactEntity(
-                id = "peer_marcus",
-                bID = "bID_marcus_sec",
-                nickname = "Marcus Vance",
-                identityKey = "k_marcus_12a9f4b8",
-                isAdded = false,
-                isOnline = true,
-                lastSeenEpochMs = now,
-            ),
-        )
-        database.contactDao().upsertAll(contacts)
-
         database.sessionDao().upsertAll(
             listOf(
                 DeviceSessionEntity(
@@ -191,38 +157,6 @@ class AuthRepository(
                     lastActiveEpochMs = now,
                     isCurrent = true,
                 ),
-                DeviceSessionEntity(
-                    id = "session_desktop",
-                    deviceName = "Blik Desktop Linux",
-                    platform = "Ubuntu 24.04 • Tor Proxy",
-                    lastActiveEpochMs = now - 7_200_000L,
-                    isCurrent = false,
-                ),
-            ),
-        )
-
-        database.momentDao().upsert(
-            MomentEntity(
-                id = "moment_alina_1",
-                authorId = "peer_alina",
-                authorName = "Alina Koroleva",
-                authorBid = "bID_alina_k",
-                caption = "Encrypted field notes from Almaty — zero metadata logged.",
-                accentHex = 0xFF00C9B7,
-                createdAtEpochMs = now - 1_800_000L,
-                expiresAtEpochMs = now + 84_600_000L,
-            ),
-        )
-        database.momentDao().upsert(
-            MomentEntity(
-                id = "moment_timur_1",
-                authorId = "peer_timur",
-                authorName = "Timur Nurlanov",
-                authorBid = "bID_timur_kz",
-                caption = "Testing LiveKit SFrame E2EE calls on 5G.",
-                accentHex = 0xFF14D6C0,
-                createdAtEpochMs = now - 3_600_000L,
-                expiresAtEpochMs = now + 82_800_000L,
             ),
         )
     }
@@ -261,15 +195,42 @@ class ChatRepository(
     suspend fun openOrCreateChat(contact: ContactEntity): String {
         val chatId = "chat_${contact.id}"
         if (database.chatDao().getChat(chatId) == null) {
+            val handleLabel = contact.bID.ifBlank { contact.phoneNumber ?: contact.id }
             database.chatDao().upsert(
                 ChatEntity(
                     id = chatId,
                     peerId = contact.id,
-                    peerBid = contact.bID,
+                    peerBid = handleLabel,
                     peerName = contact.nickname,
                     peerAvatarUrl = contact.avatarUrl,
                     isSystemChannel = false,
-                    isVerified = false,
+                    isVerified = contact.isOnBlik,
+                    lastMessagePreview = "End-to-end encrypted chat started",
+                    lastMessageAtEpochMs = System.currentTimeMillis(),
+                ),
+            )
+        }
+        return chatId
+    }
+
+    suspend fun openOrCreateChatByPeer(
+        peerName: String,
+        peerBid: String,
+        peerId: String = peerBid.ifBlank { peerName },
+        avatarUrl: String? = null,
+    ): String {
+        val safeKey = peerId.replace(Regex("[^A-Za-z0-9_+]"), "_")
+        val chatId = "chat_$safeKey"
+        if (database.chatDao().getChat(chatId) == null) {
+            database.chatDao().upsert(
+                ChatEntity(
+                    id = chatId,
+                    peerId = peerId,
+                    peerBid = peerBid.ifBlank { peerId },
+                    peerName = peerName,
+                    peerAvatarUrl = avatarUrl,
+                    isSystemChannel = false,
+                    isVerified = peerBid.startsWith("bID_"),
                     lastMessagePreview = "End-to-end encrypted chat started",
                     lastMessageAtEpochMs = System.currentTimeMillis(),
                 ),
@@ -442,9 +403,101 @@ class ChatRepository(
 class PeopleRepository(
     private val database: BlikDatabase,
     private val transport: MessageTransport,
+    private val crypto: CryptoProvider,
 ) {
     fun observeContacts(): Flow<List<ContactEntity>> = database.contactDao().observeContacts()
     fun searchLocal(query: String): Flow<List<ContactEntity>> = database.contactDao().searchContacts(query)
+    fun observeCallHistory(): Flow<List<CallHistoryEntity>> = database.callHistoryDao().observeCallHistory()
+
+    suspend fun syncDeviceContacts(context: Context): Int = withContext(Dispatchers.IO) {
+        val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasPerm) return@withContext 0
+
+        database.contactDao().deleteSeededFakeContacts()
+
+        val collected = linkedMapOf<String, ContactEntity>()
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY,
+            ContactsContract.CommonDataKinds.Phone.NUMBER,
+            ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
+        )
+
+        runCatching {
+            context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY} ASC",
+            )?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME_PRIMARY)
+                val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                val photoIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI)
+
+                while (cursor.moveToNext()) {
+                    val rawName = if (nameIdx >= 0) cursor.getString(nameIdx)?.trim().orEmpty() else ""
+                    val rawPhone = if (numIdx >= 0) cursor.getString(numIdx)?.trim().orEmpty() else ""
+                    val photo = if (photoIdx >= 0) cursor.getString(photoIdx) else null
+                    val normalizedPhone = normalizePhone(rawPhone)
+                    if (normalizedPhone.length < 5) continue
+                    val id = "dev_$normalizedPhone"
+                    if (collected.containsKey(id)) continue
+
+                    val existing = database.contactDao().getContactById(id)
+                    val displayName = rawName.ifBlank { rawPhone }
+                    collected[id] = ContactEntity(
+                        id = id,
+                        bID = existing?.bID.orEmpty(),
+                        nickname = displayName,
+                        phoneNumber = rawPhone.ifBlank { normalizedPhone },
+                        avatarUrl = photo ?: existing?.avatarUrl,
+                        identityKey = existing?.identityKey ?: "psi_${crypto.hashPhoneForDiscovery(normalizedPhone).take(12)}",
+                        isAdded = existing?.isAdded ?: true,
+                        isOnBlik = existing?.isOnBlik ?: false,
+                        fromDeviceContacts = true,
+                        isOnline = existing?.isOnline ?: false,
+                        lastSeenEpochMs = existing?.lastSeenEpochMs ?: System.currentTimeMillis(),
+                    )
+                }
+            }
+        }
+
+        if (collected.isNotEmpty()) {
+            database.contactDao().upsertAll(collected.values.toList())
+        }
+        collected.size
+    }
+
+    suspend fun addContactByBid(rawHandle: String, nicknameInput: String): ContactEntity {
+        val clean = rawHandle.trim().removePrefix("@").removePrefix("https://blik.app/u/")
+        val normalizedBid = if (clean.startsWith("bID_", ignoreCase = true)) {
+            "bID_${clean.substring(4)}"
+        } else {
+            "bID_${clean.lowercase()}"
+        }
+        val existing = database.contactDao().getContactByBid(normalizedBid)
+        val remoteMatch = transport.searchUsers(normalizedBid.removePrefix("bID_"))
+            .getOrDefault(emptyList())
+            .firstOrNull { it.bID.equals(normalizedBid, ignoreCase = true) }
+
+        val contact = ContactEntity(
+            id = existing?.id ?: remoteMatch?.id ?: "bid_${normalizedBid.lowercase()}",
+            bID = remoteMatch?.bID ?: normalizedBid,
+            nickname = nicknameInput.trim().ifBlank { remoteMatch?.nickname ?: normalizedBid },
+            phoneNumber = existing?.phoneNumber,
+            avatarUrl = remoteMatch?.avatarUrl ?: existing?.avatarUrl,
+            identityKey = remoteMatch?.identityKey ?: existing?.identityKey ?: "k_${normalizedBid.lowercase()}",
+            isAdded = true,
+            isOnBlik = true,
+            fromDeviceContacts = existing?.fromDeviceContacts ?: false,
+            isOnline = remoteMatch?.isOnline ?: false,
+            lastSeenEpochMs = System.currentTimeMillis(),
+        )
+        database.contactDao().upsert(contact)
+        return contact
+    }
 
     suspend fun searchRemoteAndSync(query: String) {
         val remote = transport.searchUsers(query).getOrDefault(emptyList())
@@ -458,6 +511,7 @@ class PeopleRepository(
                         avatarUrl = u.avatarUrl,
                         identityKey = u.identityKey ?: "k_${u.bID}",
                         isAdded = false,
+                        isOnBlik = true,
                         isOnline = u.isOnline,
                     )
                 },
@@ -467,6 +521,53 @@ class PeopleRepository(
 
     suspend fun toggleContactAdded(contactId: String, added: Boolean) {
         database.contactDao().setAdded(contactId, added)
+    }
+
+    suspend fun recordCall(
+        peerId: String,
+        peerBid: String,
+        peerName: String,
+        peerPhone: String?,
+        peerAvatarUrl: String?,
+        isVideo: Boolean,
+        direction: String = "outgoing",
+        durationSec: Int = 0,
+    ): String {
+        val callId = UUID.randomUUID().toString()
+        database.callHistoryDao().upsert(
+            CallHistoryEntity(
+                id = callId,
+                peerId = peerId,
+                peerBid = peerBid,
+                peerName = peerName,
+                peerPhone = peerPhone,
+                peerAvatarUrl = peerAvatarUrl,
+                isVideo = isVideo,
+                direction = direction,
+                durationSec = durationSec,
+                createdAtEpochMs = System.currentTimeMillis(),
+            ),
+        )
+        return callId
+    }
+
+    suspend fun updateCallOutcome(callId: String, direction: String, durationSec: Int) {
+        if (callId.isBlank()) return
+        database.callHistoryDao().updateOutcome(callId, direction, durationSec)
+    }
+
+    suspend fun deleteCallHistory(callId: String) {
+        database.callHistoryDao().deleteCall(callId)
+    }
+
+    suspend fun clearCallHistory() {
+        database.callHistoryDao().clearAll()
+    }
+
+    private fun normalizePhone(raw: String): String {
+        val hasPlus = raw.trim().startsWith("+")
+        val digits = raw.filter { it.isDigit() }
+        return if (hasPlus && digits.isNotEmpty()) "+$digits" else digits
     }
 }
 
@@ -527,6 +628,7 @@ class BlikAppContainer(context: Context) {
     val peopleRepository = PeopleRepository(
         database = database,
         transport = messageTransport,
+        crypto = cryptoProvider,
     )
     val settingsRepository = SettingsRepository(
         prefs = preferencesStore,

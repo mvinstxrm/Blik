@@ -176,6 +176,10 @@ class SettingsViewModel(
         viewModelScope.launch { prefsStore.setBiometricLock(enabled) }
     }
 
+    fun setScreenSecurity(enabled: Boolean) {
+        viewModelScope.launch { prefsStore.setScreenSecurity(enabled) }
+    }
+
     fun saveTwoStepPassword(password: String) {
         if (password.length < 4) return
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
@@ -544,6 +548,12 @@ fun SettingsScreen(
                     subtitle = "Require fingerprint/face unlock on launch",
                     checked = prefs.biometricLock,
                     onCheckedChange = viewModel::setBiometricLock,
+                )
+                SettingToggleRow(
+                    title = stringResource(R.string.settings_screen_security),
+                    subtitle = "Apply FLAG_SECURE inside chats and calls",
+                    checked = prefs.screenSecurityEnabled,
+                    onCheckedChange = viewModel::setScreenSecurity,
                 )
                 SettingToggleRow(
                     title = "Two-Step Verification",

@@ -79,11 +79,28 @@ data class ContactEntity(
     @PrimaryKey val id: String,
     val bID: String,
     val nickname: String,
+    val phoneNumber: String? = null,
     val avatarUrl: String? = null,
     val identityKey: String,
     val isAdded: Boolean = true,
+    val isOnBlik: Boolean = false,
+    val fromDeviceContacts: Boolean = false,
     val isOnline: Boolean = false,
     val lastSeenEpochMs: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "call_history")
+data class CallHistoryEntity(
+    @PrimaryKey val id: String,
+    val peerId: String,
+    val peerBid: String,
+    val peerName: String,
+    val peerPhone: String? = null,
+    val peerAvatarUrl: String? = null,
+    val isVideo: Boolean = false,
+    val direction: String = "outgoing", // outgoing | incoming | missed
+    val durationSec: Int = 0,
+    val createdAtEpochMs: Long = System.currentTimeMillis(),
 )
 
 @Entity(tableName = "device_sessions")
@@ -180,11 +197,17 @@ interface MessageDao {
 
 @Dao
 interface ContactDao {
-    @Query("SELECT * FROM contacts ORDER BY isOnline DESC, nickname ASC")
+    @Query("SELECT * FROM contacts ORDER BY isOnBlik DESC, isOnline DESC, nickname ASC")
     fun observeContacts(): Flow<List<ContactEntity>>
 
-    @Query("SELECT * FROM contacts WHERE bID LIKE '%' || :q || '%' OR nickname LIKE '%' || :q || '%' ORDER BY nickname ASC")
+    @Query("SELECT * FROM contacts WHERE bID LIKE '%' || :q || '%' OR nickname LIKE '%' || :q || '%' OR IFNULL(phoneNumber, '') LIKE '%' || :q || '%' ORDER BY nickname ASC")
     fun searchContacts(q: String): Flow<List<ContactEntity>>
+
+    @Query("SELECT * FROM contacts WHERE id = :id LIMIT 1")
+    suspend fun getContactById(id: String): ContactEntity?
+
+    @Query("SELECT * FROM contacts WHERE LOWER(bID) = LOWER(:bid) LIMIT 1")
+    suspend fun getContactByBid(bid: String): ContactEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(contacts: List<ContactEntity>)
@@ -194,6 +217,27 @@ interface ContactDao {
 
     @Query("UPDATE contacts SET isAdded = :added WHERE id = :id")
     suspend fun setAdded(id: String, added: Boolean)
+
+    @Query("DELETE FROM contacts WHERE id IN ('peer_alina', 'peer_timur', 'peer_elena', 'peer_marcus')")
+    suspend fun deleteSeededFakeContacts()
+}
+
+@Dao
+interface CallHistoryDao {
+    @Query("SELECT * FROM call_history ORDER BY createdAtEpochMs DESC")
+    fun observeCallHistory(): Flow<List<CallHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(call: CallHistoryEntity)
+
+    @Query("UPDATE call_history SET direction = :direction, durationSec = :durationSec WHERE id = :id")
+    suspend fun updateOutcome(id: String, direction: String, durationSec: Int)
+
+    @Query("DELETE FROM call_history WHERE id = :id")
+    suspend fun deleteCall(id: String)
+
+    @Query("DELETE FROM call_history")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -221,4 +265,7 @@ interface MomentDao {
 
     @Query("DELETE FROM moments WHERE expiresAtEpochMs <= :nowEpochMs")
     suspend fun deleteExpired(nowEpochMs: Long)
+
+    @Query("DELETE FROM moments WHERE id IN ('moment_alina_1', 'moment_timur_1')")
+    suspend fun deleteFakeMoments()
 }

@@ -18,16 +18,18 @@ import java.util.concurrent.TimeUnit
         ChatEntity::class,
         MessageEntity::class,
         ContactEntity::class,
+        CallHistoryEntity::class,
         DeviceSessionEntity::class,
         MomentEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class BlikDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
     abstract fun messageDao(): MessageDao
     abstract fun contactDao(): ContactDao
+    abstract fun callHistoryDao(): CallHistoryDao
     abstract fun sessionDao(): SessionDao
     abstract fun momentDao(): MomentDao
 

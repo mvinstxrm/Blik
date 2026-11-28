@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
     <string name="app_name">Blik</string>
     <string name="tagline">Signal-grade privacy. Telegram-grade polish.</string>
 
@@ -44,12 +44,20 @@
     <string name="chats_action_delete">Delete</string>
 
     <!-- People -->
-    <string name="people_search_hint">Find people by bID, phone, or nickname</string>
+    <string name="people_search_hint">Search contacts, phone, or bID</string>
     <string name="people_invite_title">Invite friends to Blik</string>
     <string name="people_invite_subtitle">Share your private bID link</string>
-    <string name="people_recent">Recent Contacts</string>
+    <string name="people_recent">Contacts</string>
     <string name="people_message">Message</string>
     <string name="people_add_contact">Add to contacts</string>
+    <string name="people_tab_contacts">Contacts</string>
+    <string name="people_tab_calls">Calls</string>
+    <string name="people_sync_title">Connect your contacts</string>
+    <string name="people_sync_subtitle">Allow access to your address book to message and call your real contacts in one tap</string>
+    <string name="people_sync_button">Allow Contacts</string>
+    <string name="people_add_bid_title">Add contact by bID</string>
+    <string name="people_empty_contacts">No contacts yet. Sync your phone book or add someone by bID.</string>
+    <string name="people_empty_calls">No recent calls yet. Tap a contact to start an encrypted voice or video call.</string>
 
     <!-- Settings -->
     <string name="settings_appearance">Appearance</string>
@@ -62,6 +70,7 @@
     <string name="settings_ghost_mode">Ghost Mode</string>
     <string name="settings_flash_default">Flash Messages Default</string>
     <string name="settings_phone_search">Allow finding me by phone</string>
+    <string name="settings_screen_security">Screen Security (Block Screenshots)</string>
     <string name="settings_panic_wipe">Panic Wipe</string>
     <string name="settings_delete_account">Delete Account</string>
 

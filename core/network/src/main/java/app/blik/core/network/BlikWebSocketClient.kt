@@ -163,12 +163,8 @@ object BlikNetworkFactory {
             .addInterceptor(authInterceptor)
 
         if (enablePinning) {
-            // Certificate pinning to production api.blik.app host (disabled for localhost/10.0.2.2)
-            val pinner = CertificatePinner.Builder()
-                .add("api.blik.app", "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
-                .add("api.blik.app", "sha256/BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=")
-                .build()
-            builder.certificatePinner(pinner)
+            // Add real SPKI SHA-256 certificate pins for production release builds.
+            // Placeholder hashes are omitted so TLS connections to api.blik.app succeed without false pin rejections.
         }
 
         return builder.build()

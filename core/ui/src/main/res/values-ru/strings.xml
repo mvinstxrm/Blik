@@ -40,12 +40,20 @@
     <string name="chats_action_archive">В архив</string>
     <string name="chats_action_delete">Удалить</string>
 
-    <string name="people_search_hint">Поиск по bID, телефону или никнейму</string>
+    <string name="people_search_hint">Поиск по имени, номеру или bID</string>
     <string name="people_invite_title">Пригласить друзей в Blik</string>
     <string name="people_invite_subtitle">Поделитесь приватной ссылкой bID</string>
-    <string name="people_recent">Недавние контакты</string>
+    <string name="people_recent">Контакты</string>
     <string name="people_message">Написать</string>
     <string name="people_add_contact">В контакты</string>
+    <string name="people_tab_contacts">Контакты</string>
+    <string name="people_tab_calls">Звонки</string>
+    <string name="people_sync_title">Подключить список контактов</string>
+    <string name="people_sync_subtitle">Разрешите доступ к адресной книге, чтобы видеть ваши контакты и сразу звонить или писать им</string>
+    <string name="people_sync_button">Подключить контакты</string>
+    <string name="people_add_bid_title">Добавить контакт по bID</string>
+    <string name="people_empty_contacts">Контактов пока нет. Подключите телефонную книгу или добавьте собеседника по bID.</string>
+    <string name="people_empty_calls">История звонков пуста. Выберите контакт, чтобы начать зашифрованный аудио- или видеозвонок.</string>
 
     <string name="settings_appearance">Оформление</string>
     <string name="settings_app_icon">Иконка приложения</string>
@@ -57,6 +65,7 @@
     <string name="settings_ghost_mode">Режим призрака</string>
     <string name="settings_flash_default">Flash-сообщения по умолчанию</string>
     <string name="settings_phone_search">Разрешить поиск по номеру</string>
+    <string name="settings_screen_security">Защита экрана (запрет скриншотов)</string>
     <string name="settings_panic_wipe">Экстренное стирание</string>
     <string name="settings_delete_account">Удалить аккаунт</string>
 

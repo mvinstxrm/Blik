@@ -113,17 +113,19 @@ fun CallScreen(
     peerBid: String,
     isVideoInitial: Boolean,
     isIncoming: Boolean = false,
-    onEndCall: (missed: Boolean) -> Unit,
+    screenSecurityEnabled: Boolean = false,
+    onEndCall: (missed: Boolean, durationSec: Int) -> Unit,
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
 
-    DisposableEffect(Unit) {
-        SecurityIntegrity.setFlagSecure(activity, true)
+    DisposableEffect(screenSecurityEnabled) {
+        SecurityIntegrity.setFlagSecure(activity, screenSecurityEnabled)
         onDispose { SecurityIntegrity.setFlagSecure(activity, false) }
     }
 
-    BackHandler { onEndCall(false) }
+    var elapsedSec by remember { mutableIntStateOf(0) }
+    BackHandler { onEndCall(false, elapsedSec) }
 
     var phase by remember {
         mutableStateOf(if (isIncoming) CallPhase.INCOMING else CallPhase.CONNECTING)
@@ -134,7 +136,6 @@ fun CallScreen(
     var useFrontCamera by remember { mutableStateOf(true) }
     var bgBlur by remember { mutableStateOf(false) }
     var groupMode by remember { mutableStateOf(false) }
-    var elapsedSec by remember { mutableIntStateOf(0) }
 
     val permissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -326,7 +327,7 @@ fun CallScreen(
                     label = "Decline",
                     background = BlikPalette.DangerRed,
                     tint = Color.White,
-                    onClick = { onEndCall(true) },
+                    onClick = { onEndCall(true, 0) },
                 )
                 CallCircleButton(
                     icon = Icons.Rounded.Call,
@@ -395,7 +396,7 @@ fun CallScreen(
                         background = BlikPalette.DangerRed,
                         tint = Color.White,
                         testTag = "end_call_button",
-                        onClick = { onEndCall(phase != CallPhase.CONNECTED) },
+                        onClick = { onEndCall(phase != CallPhase.CONNECTED, elapsedSec) },
                     )
                 }
             }
@@ -434,8 +435,6 @@ private fun GroupCallGrid(peerName: String) {
     val participants = listOf(
         peerName to true,
         "You" to false,
-        "Timur N." to false,
-        "Elena V." to false,
     )
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),

@@ -108,7 +108,13 @@ import kotlinx.serialization.Serializable
 @Serializable object RouteOnboarding
 @Serializable object RouteMain
 @Serializable data class RouteChat(val chatId: String)
-@Serializable data class RouteCall(val peerName: String, val peerBid: String, val isVideo: Boolean, val chatId: String)
+@Serializable data class RouteCall(
+    val peerName: String,
+    val peerBid: String,
+    val isVideo: Boolean,
+    val chatId: String,
+    val callId: String = "",
+)
 
 enum class MainTab(
     val labelRes: Int,
@@ -134,28 +140,48 @@ class MainActivity : AppCompatActivity() {
         val container = BlikAppContainer.get(this)
 
         setContent {
-            val prefs by container.preferencesStore.preferences.collectAsStateWithLifecycle(
-                initialValue = BlikUserPreferences(),
+            val prefsState by container.preferencesStore.preferences.collectAsStateWithLifecycle(
+                initialValue = null,
             )
 
-            LaunchedEffect(prefs.languageSelected, prefs.language) {
-                if (prefs.languageSelected) {
+            val loadedPrefs = prefsState
+            if (loadedPrefs == null) {
+                BlikTheme {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BlikLogoMark(
+                            size = 84.dp,
+                            containerColor = BlikPalette.TurquoisePrimary,
+                            letterColor = Color.White,
+                            showGlow = true,
+                        )
+                    }
+                }
+                return@setContent
+            }
+
+            LaunchedEffect(loadedPrefs.languageSelected, loadedPrefs.language) {
+                if (loadedPrefs.languageSelected) {
                     val current = AppCompatDelegate.getApplicationLocales().toLanguageTags()
-                    if (!current.contains(prefs.language.code)) {
-                        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(prefs.language.code))
+                    if (!current.contains(loadedPrefs.language.code)) {
+                        AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(loadedPrefs.language.code))
                     }
                 }
             }
 
-            var unlocked by remember(prefs.biometricLock) {
-                mutableStateOf(!prefs.biometricLock)
+            var unlocked by remember {
+                mutableStateOf(!loadedPrefs.biometricLock)
             }
 
             BlikTheme(
-                themeMode = prefs.themeMode,
-                fontScale = prefs.fontScale,
+                themeMode = loadedPrefs.themeMode,
+                fontScale = loadedPrefs.fontScale,
             ) {
-                if (!unlocked && prefs.isLoggedIn) {
+                if (!unlocked && loadedPrefs.isLoggedIn) {
                     BiometricLockGate(
                         onRequestAuth = {
                             promptBiometric { unlocked = true }
@@ -164,7 +190,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     BlikRootNavHost(
                         container = container,
-                        isLoggedIn = prefs.isLoggedIn,
+                        prefs = loadedPrefs,
                         deepLinkChatId = deepLinkChatId,
                         onClearDeepLink = { deepLinkChatId = null },
                     )
@@ -213,12 +239,19 @@ class MainActivity : AppCompatActivity() {
 @Composable
 private fun BlikRootNavHost(
     container: BlikAppContainer,
-    isLoggedIn: Boolean,
+    prefs: BlikUserPreferences,
     deepLinkChatId: String?,
     onClearDeepLink: () -> Unit,
 ) {
     val navController = rememberNavController()
-    val startDestination: Any = if (isLoggedIn) RouteMain else RouteOnboarding
+    val isLoggedIn = prefs.isLoggedIn
+    val startDestination: Any = remember { if (isLoggedIn) RouteMain else RouteOnboarding }
+
+    LaunchedEffect(isLoggedIn) {
+        if (isLoggedIn) {
+            container.authRepository.ensureWorkspaceReady()
+        }
+    }
 
     val authVm = remember { AuthViewModel(container.authRepository, container.preferencesStore) }
     val chatsVm = remember {
@@ -293,6 +326,9 @@ private fun BlikRootNavHost(
                     settingsVm = settingsVm,
                     profileVm = profileVm,
                     onOpenChat = { chatId -> navController.navigate(RouteChat(chatId)) },
+                    onStartCall = { peerName, peerBid, isVideo, chatId, callId ->
+                        navController.navigate(RouteCall(peerName, peerBid, isVideo, chatId, callId))
+                    },
                     onResetToOnboarding = {
                         navController.navigate(RouteOnboarding) {
                             popUpTo(0) { inclusive = true }
@@ -308,7 +344,14 @@ private fun BlikRootNavHost(
                     viewModel = chatsVm,
                     onBack = { navController.popBackStack() },
                     onStartCall = { peerName, peerBid, isVideo ->
-                        navController.navigate(RouteCall(peerName, peerBid, isVideo, route.chatId))
+                        peopleVm.recordCallFromChat(
+                            chatId = route.chatId,
+                            peerName = peerName,
+                            peerBid = peerBid,
+                            isVideo = isVideo,
+                        ) { callId ->
+                            navController.navigate(RouteCall(peerName, peerBid, isVideo, route.chatId, callId))
+                        }
                     },
                 )
             }
@@ -319,8 +362,10 @@ private fun BlikRootNavHost(
                     peerName = route.peerName,
                     peerBid = route.peerBid,
                     isVideoInitial = route.isVideo,
-                    onEndCall = { missed ->
-                        if (missed) {
+                    screenSecurityEnabled = prefs.screenSecurityEnabled,
+                    onEndCall = { missed, durationSec ->
+                        peopleVm.updateCallOutcome(route.callId, missed, durationSec)
+                        if (missed && route.chatId.isNotBlank()) {
                             chatsVm.recordMissedCall(route.chatId, if (route.isVideo) "video" else "voice")
                         }
                         navController.popBackStack()
@@ -338,6 +383,7 @@ private fun MainShell(
     settingsVm: SettingsViewModel,
     profileVm: ProfileViewModel,
     onOpenChat: (String) -> Unit,
+    onStartCall: (peerName: String, peerBid: String, isVideo: Boolean, chatId: String, callId: String) -> Unit,
     onResetToOnboarding: () -> Unit,
 ) {
     var selectedTab by remember { mutableStateOf(MainTab.CHATS) }
@@ -397,6 +443,7 @@ private fun MainShell(
                             selectedTab = MainTab.SETTINGS
                         },
                         onOpenChat = onOpenChat,
+                        onStartCall = onStartCall,
                         onResetToOnboarding = onResetToOnboarding,
                         modifier = Modifier.widthIn(max = 720.dp),
                     )
@@ -431,6 +478,7 @@ private fun MainShell(
                             selectedTab = MainTab.SETTINGS
                         },
                         onOpenChat = onOpenChat,
+                        onStartCall = onStartCall,
                         onResetToOnboarding = onResetToOnboarding,
                     )
 
@@ -463,6 +511,7 @@ private fun TabContent(
     onSelectTab: (MainTab) -> Unit,
     onFocusPrivacy: () -> Unit,
     onOpenChat: (String) -> Unit,
+    onStartCall: (peerName: String, peerBid: String, isVideo: Boolean, chatId: String, callId: String) -> Unit,
     onResetToOnboarding: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -481,11 +530,13 @@ private fun TabContent(
                 viewModel = chatsVm,
                 onOpenChat = onOpenChat,
                 onPanicWiped = onResetToOnboarding,
+                onNewChat = { onSelectTab(MainTab.PEOPLE) },
             )
 
             MainTab.PEOPLE -> PeopleScreen(
                 viewModel = peopleVm,
                 onOpenChat = onOpenChat,
+                onStartCall = onStartCall,
             )
 
             MainTab.SETTINGS -> SettingsScreen(

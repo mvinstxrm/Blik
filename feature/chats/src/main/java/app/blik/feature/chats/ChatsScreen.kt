@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.MarkChatRead
@@ -110,6 +111,7 @@ fun ChatsScreen(
     viewModel: ChatsViewModel,
     onOpenChat: (String) -> Unit,
     onPanicWiped: () -> Unit,
+    onNewChat: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val chats by viewModel.chats.collectAsStateWithLifecycle()
@@ -140,7 +142,7 @@ fun ChatsScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 108.dp),
             ) {
-                // Header with Blik wordmark (Panic Triple-Tap) + Silent Hours Moon indicator
+                // Header with Blik wordmark (Panic Triple-Tap) + Silent Hours Moon + New Chat
                 item {
                     Row(
                         modifier = Modifier
@@ -153,24 +155,37 @@ fun ChatsScreen(
                             onTripleTap = { viewModel.triggerPanicTripleTap(onPanicWiped) },
                             modifier = Modifier.testTag("blik_wordmark_panic"),
                         )
-                        if (prefs.isInSilentHoursNow()) {
-                            Surface(
-                                shape = RoundedCornerShape(BlikRadius.pill),
-                                color = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (prefs.isInSilentHoursNow()) {
+                                Surface(
+                                    shape = RoundedCornerShape(BlikRadius.pill),
+                                    color = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.NightsStay,
-                                        contentDescription = "Silent Hours active",
-                                        tint = BlikPalette.TurquoisePrimary,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("DND", style = MaterialTheme.typography.bodySmall, color = BlikPalette.TurquoisePrimary)
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.NightsStay,
+                                            contentDescription = "Silent Hours active",
+                                            tint = BlikPalette.TurquoisePrimary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("DND", style = MaterialTheme.typography.bodySmall, color = BlikPalette.TurquoisePrimary)
+                                    }
                                 }
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            IconButton(
+                                onClick = onNewChat,
+                                modifier = Modifier.testTag("new_chat_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddComment,
+                                    contentDescription = "New Chat",
+                                    tint = BlikPalette.TurquoisePrimary,
+                                )
                             }
                         }
                     }
@@ -246,74 +261,64 @@ fun ChatsScreen(
                         }
                     }
                 } else {
-                    itemsIndexed(chats, key = { _, c -> c.id }) { index, chat ->
-                        var visible by remember { mutableStateOf(false) }
-                        LaunchedEffect(chat.id) {
-                            delay((index * 30L).coerceAtMost(180L))
-                            visible = true
-                        }
-                        AnimatedVisibility(
-                            visible = visible,
-                            enter = fadeIn(tween(220)) + slideInVertically { it / 4 },
-                        ) {
-                            Box {
-                                ChatRowItem(
-                                    chat = chat,
-                                    onClick = { onOpenChat(chat.id) },
-                                    onLongClick = { contextMenuChatId = chat.id },
-                                )
-                                DropdownMenu(
-                                    expanded = contextMenuChatId == chat.id,
-                                    onDismissRequest = { contextMenuChatId = null },
-                                ) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                stringResource(
-                                                    if (chat.isPinned) R.string.chats_action_unpin else R.string.chats_action_pin,
-                                                ),
-                                            )
-                                        },
-                                        leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.pinChat(chat.id, !chat.isPinned)
-                                            contextMenuChatId = null
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.chats_action_mute)) },
-                                        leadingIcon = { Icon(Icons.Rounded.NotificationsOff, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.muteChat(chat.id, !chat.isMuted)
-                                            contextMenuChatId = null
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.chats_action_mark_read)) },
-                                        leadingIcon = { Icon(Icons.Rounded.MarkChatRead, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.markRead(chat.id)
-                                            contextMenuChatId = null
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.chats_action_archive)) },
-                                        leadingIcon = { Icon(Icons.Rounded.Archive, contentDescription = null) },
-                                        onClick = {
-                                            viewModel.archiveChat(chat.id)
-                                            contextMenuChatId = null
-                                        },
-                                    )
-                                    if (!chat.isSystemChannel) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.chats_action_delete), color = BlikPalette.DangerRed) },
-                                            leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = BlikPalette.DangerRed) },
-                                            onClick = {
-                                                viewModel.deleteChat(chat.id)
-                                                contextMenuChatId = null
-                                            },
+                    items(chats, key = { it.id }) { chat ->
+                        Box(modifier = Modifier.animateItem()) {
+                            ChatRowItem(
+                                chat = chat,
+                                onClick = { onOpenChat(chat.id) },
+                                onLongClick = { contextMenuChatId = chat.id },
+                            )
+                            DropdownMenu(
+                                expanded = contextMenuChatId == chat.id,
+                                onDismissRequest = { contextMenuChatId = null },
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(
+                                                if (chat.isPinned) R.string.chats_action_unpin else R.string.chats_action_pin,
+                                            ),
                                         )
-                                    }
+                                    },
+                                    leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) },
+                                    onClick = {
+                                        viewModel.pinChat(chat.id, !chat.isPinned)
+                                        contextMenuChatId = null
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.chats_action_mute)) },
+                                    leadingIcon = { Icon(Icons.Rounded.NotificationsOff, contentDescription = null) },
+                                    onClick = {
+                                        viewModel.muteChat(chat.id, !chat.isMuted)
+                                        contextMenuChatId = null
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.chats_action_mark_read)) },
+                                    leadingIcon = { Icon(Icons.Rounded.MarkChatRead, contentDescription = null) },
+                                    onClick = {
+                                        viewModel.markRead(chat.id)
+                                        contextMenuChatId = null
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.chats_action_archive)) },
+                                    leadingIcon = { Icon(Icons.Rounded.Archive, contentDescription = null) },
+                                    onClick = {
+                                        viewModel.archiveChat(chat.id)
+                                        contextMenuChatId = null
+                                    },
+                                )
+                                if (!chat.isSystemChannel) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.chats_action_delete), color = BlikPalette.DangerRed) },
+                                        leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = BlikPalette.DangerRed) },
+                                        onClick = {
+                                            viewModel.deleteChat(chat.id)
+                                            contextMenuChatId = null
+                                        },
+                                    )
                                 }
                             }
                         }

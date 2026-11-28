@@ -7,6 +7,10 @@
 -keepclasseswithmembers class kotlinx.serialization.json.** { kotlinx.serialization.KSerializer serializer(...); }
 -keep,includedescriptorclasses class app.blik.**$$serializer { *; }
 -keepclassmembers class app.blik.** { *** Companion; }
+-keep,includedescriptorclasses class com.example.**$$serializer { *; }
+-keepclassmembers class com.example.** { *** Companion; }
+-keep @kotlinx.serialization.Serializable class com.example.** { *; }
+-keep @kotlinx.serialization.Serializable class app.blik.** { *; }
 
 # Retrofit & OkHttp & Moshi
 -keepattributes Signature

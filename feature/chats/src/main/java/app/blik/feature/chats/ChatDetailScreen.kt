@@ -136,11 +136,6 @@ fun ChatDetailScreen(
     val activity = context as? Activity
     val blikColors = LocalBlikColors.current
 
-    DisposableEffect(Unit) {
-        SecurityIntegrity.setFlagSecure(activity, true)
-        onDispose { SecurityIntegrity.setFlagSecure(activity, false) }
-    }
-
     BackHandler(onBack = onBack)
 
     val chat by viewModel.observeChat(chatId).collectAsStateWithLifecycle(initialValue = null)
@@ -148,6 +143,11 @@ fun ChatDetailScreen(
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val gifs by viewModel.gifResults.collectAsStateWithLifecycle()
+
+    DisposableEffect(prefs.screenSecurityEnabled) {
+        SecurityIntegrity.setFlagSecure(activity, prefs.screenSecurityEnabled)
+        onDispose { SecurityIntegrity.setFlagSecure(activity, false) }
+    }
 
     var inputText by remember { mutableStateOf("") }
     var replyTarget by remember { mutableStateOf<MessageEntity?>(null) }
@@ -166,7 +166,7 @@ fun ChatDetailScreen(
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(messages.size) {
+    LaunchedEffect(chatId, messages.size) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
         }
@@ -784,10 +784,12 @@ private fun VoiceBubbleContent(uri: String?, durationMs: Long) {
 
     val player = remember(uri) {
         if (uri != null) {
-            ExoPlayer.Builder(context).build().apply {
-                setMediaItem(MediaItem.fromUri(uri))
-                prepare()
-            }
+            runCatching {
+                ExoPlayer.Builder(context).build().apply {
+                    setMediaItem(MediaItem.fromUri(uri))
+                    prepare()
+                }
+            }.getOrNull()
         } else {
             null
         }
