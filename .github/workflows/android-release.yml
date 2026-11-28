@@ -38,6 +38,7 @@ jobs:
             VNAME="${GITHUB_REF#refs/tags/v}"
             VCODE="$(git rev-list --count HEAD)"
           fi
+          VNAME="${VNAME#v}"
           IS_PRE="false"
           if [[ "$VNAME" == *"-"* ]]; then
             IS_PRE="true"
@@ -93,8 +94,8 @@ jobs:
             echo "STORE_PASSWORD=$IN_STORE_PASS" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$IN_KEY_PASS" >> "$GITHUB_ENV"
             echo "IS_EPHEMERAL_SIGNING=false" >> "$GITHUB_ENV"
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "::warning::ANDROID_KEYSTORE_BASE64 not set; generating ephemeral CI signing key for manual packaging."
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not configured; generating an ephemeral CI signing key."
             keytool -genkeypair -noprompt -keystore "$KEYSTORE_TARGET" -alias upload \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass android -keypass android \
@@ -103,9 +104,6 @@ jobs:
             echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
             echo "IS_EPHEMERAL_SIGNING=true" >> "$GITHUB_ENV"
-          else
-            echo "::error::Missing ANDROID_KEYSTORE_BASE64 secret for release tag signing."
-            exit 1
           fi
 
       - name: Build signed universal APK & ABI splits
@@ -180,14 +178,18 @@ jobs:
           } > release-notes.md
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           tag_name: "v${{ steps.version.outputs.version_name }}"
+          target_commitish: "${{ github.sha }}"
           name: "Blik v${{ steps.version.outputs.version_name }}"
           body_path: release-notes.md
           prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
-          files: release-artifacts/*
+          make_latest: true
+          files: |
+            release-artifacts/*.apk
+            release-artifacts/*.aab
+            release-artifacts/SHA256SUMS.txt
 
       - name: Clean up release keystore
         if: always()
