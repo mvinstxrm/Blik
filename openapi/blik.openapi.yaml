@@ -1,0 +1,428 @@
+openapi: 3.1.0
+info:
+  title: Blik Messenger API
+  version: 0.1.0
+  description: |
+    Zero-plaintext E2EE messaging API for Blik.
+    The server stores only hashed phone discovery tokens, public Curve25519 identity/pre-keys,
+    and Double Ratchet ciphertexts.
+  license:
+    name: AGPL-3.0
+    url: https://www.gnu.org/licenses/agpl-3.0.html
+servers:
+  - url: https://api.blik.app/v1
+    description: Production API
+  - url: http://localhost:8080/v1
+    description: Local Docker Compose API
+security:
+  - bearerAuth: []
+paths:
+  /auth/request-otp:
+    post:
+      security: []
+      summary: Request SMS OTP ("Blik ID" sender)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestOtpRequest'
+      responses:
+        '200':
+          description: OTP sent
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestOtpResponse'
+        '429':
+          description: Rate limit exceeded (3/10m per phone or 10/hr per IP)
+  /auth/verify-otp:
+    post:
+      security: []
+      summary: Verify 6-digit SMS OTP and issue EdDSA JWT + rotating refresh token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyOtpRequest'
+      responses:
+        '200':
+          description: Verified
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VerifyOtpResponse'
+  /auth/lookup:
+    post:
+      security: []
+      summary: Check if phone number hash already has an account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: { type: string }
+      responses:
+        '200':
+          description: Lookup result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  exists: { type: boolean }
+  /auth/register:
+    post:
+      security: []
+      summary: Complete onboarding with nickname, unique bID, and Signal pre-key bundle
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: Registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterResponse'
+        '409':
+          description: bID already taken
+  /auth/refresh:
+    post:
+      security: []
+      summary: Rotate refresh token and obtain fresh 15m EdDSA access token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken: { type: string }
+      responses:
+        '200':
+          description: Refreshed tokens
+  /auth/logout:
+    post:
+      summary: Revoke current device session
+      responses:
+        '204': { description: Logged out }
+  /auth/account:
+    delete:
+      summary: Panic wipe & delete server-side user record and all sessions
+      responses:
+        '204': { description: Account deleted }
+  /users/me:
+    get:
+      summary: Fetch authenticated user profile
+      responses:
+        '200':
+          description: User profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDto'
+    patch:
+      summary: Update nickname, avatar URL, ghost mode, or phone discovery preference
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchMeRequest'
+      responses:
+        '200':
+          description: Updated user
+  /users/search:
+    get:
+      summary: Search users by bID or display name
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Matching users
+  /users/{bID}:
+    get:
+      summary: Lookup public user bundle by bID
+      parameters:
+        - name: bID
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: User bundle
+  /users/me/avatar:
+    post:
+      summary: Presign encrypted avatar upload URL
+      responses:
+        '200': { description: Presigned URLs }
+  /chats:
+    get:
+      summary: List user chats including verified Blink Alerts channel
+      responses:
+        '200':
+          description: Chats list
+    post:
+      summary: Create or return direct encrypted chat
+      responses:
+        '201': { description: Chat created }
+  /chats/{id}/messages:
+    get:
+      summary: Fetch paginated ciphertext message envelopes
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: before
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50 }
+      responses:
+        '200': { description: Message envelopes }
+    post:
+      summary: Send E2EE ciphertext envelope
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [envelope]
+              properties:
+                envelope:
+                  $ref: '#/components/schemas/MessageEnvelopeDto'
+      responses:
+        '201': { description: Delivered envelope }
+  /messages/{id}/state:
+    patch:
+      summary: Update delivery/read receipt state
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: State updated }
+  /messages/{id}:
+    delete:
+      summary: Delete message for all participants
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Message deleted }
+  /messages/{id}/blink:
+    post:
+      summary: Toggle signature Blink turquoise pulse reaction
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Updated blink count }
+  /media/presign:
+    post:
+      summary: Generate S3/MinIO presigned PUT/GET URL for encrypted media blob (max 100 MB)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PresignMediaRequest'
+      responses:
+        '200':
+          description: Presigned URL pair
+  /media/{id}/finalize:
+    post:
+      summary: Mark encrypted blob upload complete
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Finalized }
+  /calls/initiate:
+    post:
+      summary: Initiate E2EE LiveKit voice or video call
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [calleeId, type]
+              properties:
+                calleeId: { type: string }
+                type: { type: string, enum: [voice, video, group] }
+      responses:
+        '201': { description: LiveKit room token + callId }
+  /calls/{id}/accept:
+    post:
+      summary: Accept incoming call
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Accepted }
+  /calls/{id}/decline:
+    post:
+      summary: Decline incoming call
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Declined }
+  /calls/{id}/end:
+    post:
+      summary: End active call
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Ended }
+  /stickers/packs:
+    get:
+      summary: List 8 built-in sticker packs
+      responses:
+        '200': { description: Sticker packs }
+  /gif/search:
+    get:
+      summary: Tenor GIF search proxy
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: GIF results }
+  /moments/feed:
+    get:
+      summary: Fetch active 24h B-Moments feed
+      responses:
+        '200': { description: Moments list }
+  /moments:
+    post:
+      summary: Publish 24h B-Moment
+      responses:
+        '201': { description: Moment published }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: EdDSA-JWT
+  schemas:
+    RequestOtpRequest:
+      type: object
+      required: [phone, installId]
+      properties:
+        phone: { type: string, example: "+79991234567" }
+        installId: { type: string }
+    RequestOtpResponse:
+      type: object
+      properties:
+        sent: { type: boolean }
+        retryAfterSeconds: { type: integer }
+        ttlSeconds: { type: integer }
+    VerifyOtpRequest:
+      type: object
+      required: [phone, code, installId]
+      properties:
+        phone: { type: string }
+        code: { type: string }
+        installId: { type: string }
+    VerifyOtpResponse:
+      type: object
+      properties:
+        verified: { type: boolean }
+        accessToken: { type: string }
+        refreshToken: { type: string }
+        sessionId: { type: string }
+        accountExists: { type: boolean }
+    RegisterRequest:
+      type: object
+      required: [phone, nickname, bID, identityKey, signedPreKey, oneTimePreKeys]
+      properties:
+        phone: { type: string }
+        nickname: { type: string }
+        bID: { type: string, pattern: "^bID_[a-zA-Z0-9_]{4,20}$" }
+        avatarUrl: { type: string, nullable: true }
+        identityKey: { type: string }
+        signedPreKey: { type: string }
+        oneTimePreKeys:
+          type: array
+          items: { type: string }
+    UserDto:
+      type: object
+      properties:
+        id: { type: string }
+        bID: { type: string }
+        nickname: { type: string }
+        avatarUrl: { type: string, nullable: true }
+        identityKey: { type: string, nullable: true }
+        ghostMode: { type: boolean }
+        allowPhoneSearch: { type: boolean }
+        isOnline: { type: boolean }
+        memberSinceEpochMs: { type: integer, format: int64 }
+    RegisterResponse:
+      type: object
+      properties:
+        user: { $ref: '#/components/schemas/UserDto' }
+        accessToken: { type: string }
+        refreshToken: { type: string }
+    PatchMeRequest:
+      type: object
+      properties:
+        nickname: { type: string, nullable: true }
+        avatarUrl: { type: string, nullable: true }
+        ghostMode: { type: boolean, nullable: true }
+        allowPhoneSearch: { type: boolean, nullable: true }
+    MessageEnvelopeDto:
+      type: object
+      required: [id, senderId, recipientId, ciphertext, ratchetHeader, contentType, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        senderId: { type: string }
+        recipientId: { type: string }
+        ciphertext: { type: string, format: byte }
+        ratchetHeader: { type: string, format: byte }
+        contentType:
+          type: string
+          enum: [text, voice, video, sticker, gif, file, location, poll, contact, flash]
+        mediaId: { type: string, format: uuid, nullable: true }
+        expiresAt: { type: string, format: date-time, nullable: true }
+        viewOnce: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        state: { type: string, enum: [pending, delivered, read] }
+    PresignMediaRequest:
+      type: object
+      required: [mimeType, size, purpose]
+      properties:
+        mimeType: { type: string }
+        size: { type: integer, format: int64, maximum: 104857600 }
+        purpose: { type: string, enum: [avatar, attachment, voice, round_video, moment, flash] }

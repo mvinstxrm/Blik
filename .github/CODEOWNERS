@@ -1,0 +1,5 @@
+# Security-sensitive modules require mandatory cryptographic & auth review
+/core/crypto/               @blik-security
+/feature/auth/              @blik-security
+/backend/internal/auth/     @blik-security
+/app/src/main/res/xml/network_security_config.xml @blik-security

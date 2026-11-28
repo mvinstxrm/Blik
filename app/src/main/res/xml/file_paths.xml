@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="shared_bcard" path="bcards/" />
+    <cache-path name="shared_media" path="media/" />
+    <files-path name="voice_notes" path="voice/" />
+    <files-path name="round_videos" path="round_videos/" />
+</paths>

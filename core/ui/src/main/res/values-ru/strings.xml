@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Blik</string>
+    <string name="tagline">Приватность уровня Signal. Эстетика уровня Telegram.</string>
+
+    <string name="nav_chats">Чаты</string>
+    <string name="nav_people">Люди</string>
+    <string name="nav_settings">Настройки</string>
+    <string name="nav_profile">Профиль</string>
+
+    <string name="onboarding_choose_language">Выберите язык</string>
+    <string name="onboarding_language_subtitle">Применяется мгновенно без перезапуска</string>
+    <string name="onboarding_continue">Продолжить</string>
+    <string name="onboarding_phone_title">Ваш номер телефона</string>
+    <string name="onboarding_phone_privacy">Ваш номер используется только для входа.</string>
+    <string name="onboarding_search_country">Поиск страны или кода</string>
+    <string name="onboarding_otp_title">Введите код</string>
+    <string name="onboarding_otp_subtitle">Мы отправили 6-значный код от Blik ID на %1$s</string>
+    <string name="onboarding_otp_resend_in">Повторно через %1$d с</string>
+    <string name="onboarding_otp_resend_now">Отправить ещё раз</string>
+    <string name="onboarding_otp_invalid">Неверный код. Попробуйте снова.</string>
+    <string name="onboarding_profile_title">Настройте профиль</string>
+    <string name="onboarding_nickname_hint">Никнейм</string>
+    <string name="onboarding_next">Далее</string>
+    <string name="onboarding_bid_title">Выберите ваш bID</string>
+    <string name="onboarding_bid_subtitle">Вас смогут найти по bID без номера телефона.</string>
+    <string name="onboarding_bid_preview">Ваш bID: %1$s</string>
+    <string name="onboarding_bid_available">Свободен</string>
+    <string name="onboarding_bid_taken">Занят или зарезервирован</string>
+    <string name="onboarding_finish">Начать общение</string>
+
+    <string name="chats_search_hint">Поиск чатов и сообщений</string>
+    <string name="chats_empty">Пока нет чатов. Найдите людей по bID.</string>
+    <string name="chats_readonly_banner">Канал только для чтения — объявления от Blik</string>
+    <string name="chats_message_hint">Сообщение</string>
+    <string name="chats_action_pin">Закрепить</string>
+    <string name="chats_action_unpin">Открепить</string>
+    <string name="chats_action_mute">Без звука</string>
+    <string name="chats_action_mark_read">Прочитано</string>
+    <string name="chats_action_archive">В архив</string>
+    <string name="chats_action_delete">Удалить</string>
+
+    <string name="people_search_hint">Поиск по bID, телефону или никнейму</string>
+    <string name="people_invite_title">Пригласить друзей в Blik</string>
+    <string name="people_invite_subtitle">Поделитесь приватной ссылкой bID</string>
+    <string name="people_recent">Недавние контакты</string>
+    <string name="people_message">Написать</string>
+    <string name="people_add_contact">В контакты</string>
+
+    <string name="settings_appearance">Оформление</string>
+    <string name="settings_app_icon">Иконка приложения</string>
+    <string name="settings_language">Язык</string>
+    <string name="settings_privacy">Приватность и безопасность</string>
+    <string name="settings_notifications">Уведомления</string>
+    <string name="settings_data_storage">Данные и память</string>
+    <string name="settings_danger_zone">Опасная зона</string>
+    <string name="settings_ghost_mode">Режим призрака</string>
+    <string name="settings_flash_default">Flash-сообщения по умолчанию</string>
+    <string name="settings_phone_search">Разрешить поиск по номеру</string>
+    <string name="settings_panic_wipe">Экстренное стирание</string>
+    <string name="settings_delete_account">Удалить аккаунт</string>
+
+    <string name="profile_copied">Скопировано</string>
+    <string name="profile_share_bcard">Поделиться B-Card</string>
+    <string name="profile_manage_devices">Устройства</string>
+    <string name="profile_logout">Выйти</string>
+</resources>

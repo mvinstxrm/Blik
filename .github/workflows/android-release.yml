@@ -1,0 +1,137 @@
+name: Android Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "SemVer version name (e.g. 0.1.0)"
+        required: true
+      version_code:
+        description: "Monotonic integer versionCode"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Signed APK + AAB
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute version metadata
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VNAME="${{ github.event.inputs.version_name }}"
+            VCODE="${{ github.event.inputs.version_code }}"
+          else
+            VNAME="${GITHUB_REF#refs/tags/v}"
+            VCODE="$(git rev-list --count HEAD)"
+          fi
+          IS_PRE="false"
+          if [[ "$VNAME" == *"-"* ]]; then
+            IS_PRE="true"
+          fi
+          echo "version_name=$VNAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=$VCODE" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.0.0"
+
+      - name: Decode release keystore
+        run: |
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "${{ github.workspace }}/release.jks"
+
+      - name: Build signed universal APK, ABI splits & AAB
+        env:
+          CI: "true"
+          CI_RELEASE: "true"
+          KEYSTORE_PATH: "${{ github.workspace }}/release.jks"
+          STORE_PASSWORD: "${{ secrets.STORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}"
+          KEY_PASSWORD: "${{ secrets.KEY_PASSWORD || secrets.ANDROID_KEY_PASSWORD }}"
+          VERSION_NAME: "${{ steps.version.outputs.version_name }}"
+          VERSION_CODE: "${{ steps.version.outputs.version_code }}"
+        run: |
+          gradle :app:assembleRelease :app:bundleRelease -PenableMinify=true -PenableAbiSplits=true --no-daemon
+
+      - name: Package & hash release artifacts
+        env:
+          VNAME: "${{ steps.version.outputs.version_name }}"
+        run: |
+          mkdir -p release-artifacts
+          cp app/build/outputs/apk/release/app-universal-release.apk "release-artifacts/blik-${VNAME}-universal.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "release-artifacts/blik-${VNAME}.aab"
+          (cd release-artifacts && sha256sum "blik-${VNAME}-universal.apk" "blik-${VNAME}.aab" > SHA256SUMS.txt)
+
+      - name: Generate release notes
+        id: notes
+        env:
+          VNAME: "${{ steps.version.outputs.version_name }}"
+        run: |
+          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+          {
+            echo "# Blik v${VNAME}"
+            echo ""
+            echo "Signal-grade privacy with Telegram-grade polish."
+            echo ""
+            echo "## Install"
+            echo "\`\`\`bash"
+            echo "adb install blik-${VNAME}-universal.apk"
+            echo "\`\`\`"
+            echo ""
+            echo "Verify integrity with \`SHA256SUMS.txt\` and review our [Threat Model](docs/THREAT_MODEL.md)."
+            echo ""
+            echo "## Changes"
+            if [ -n "$PREV_TAG" ]; then
+              git log --pretty=format:"- %s (%h)" "${PREV_TAG}..HEAD"
+            else
+              git log --pretty=format:"- %s (%h)" -n 25
+            fi
+          } > release-notes.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: "v${{ steps.version.outputs.version_name }}"
+          name: "Blik v${{ steps.version.outputs.version_name }}"
+          body_path: release-notes.md
+          prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
+          files: |
+            release-artifacts/blik-${{ steps.version.outputs.version_name }}-universal.apk
+            release-artifacts/blik-${{ steps.version.outputs.version_name }}.aab
+            release-artifacts/SHA256SUMS.txt
+
+      - name: Clean up release keystore
+        if: always()
+        run: rm -f "${{ github.workspace }}/release.jks"
+
+      - name: Notify Discord (optional)
+        if: ${{ secrets.DISCORD_WEBHOOK_URL != '' }}
+        run: |
+          curl -H "Content-Type: application/json" \
+            -d "{\"content\":\"Blik v${{ steps.version.outputs.version_name }} released!\"}" \
+            "${{ secrets.DISCORD_WEBHOOK_URL }}"
+
+      - name: Notify Telegram (optional)
+        if: ${{ secrets.TELEGRAM_RELEASE_BOT_TOKEN != '' && secrets.TELEGRAM_RELEASE_CHAT_ID != '' }}
+        run: |
+          curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_RELEASE_BOT_TOKEN }}/sendMessage" \
+            -d chat_id="${{ secrets.TELEGRAM_RELEASE_CHAT_ID }}" \
+            -d text="Blik v${{ steps.version.outputs.version_name }} released on GitHub!"

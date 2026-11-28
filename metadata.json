@@ -1,0 +1,6 @@
+{
+  "name": "Blik",
+  "description": "Privacy-first end-to-end encrypted messenger with disappearing messages, Flash view-once media, Ghost Mode, and WebRTC calls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

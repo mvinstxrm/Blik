@@ -1,0 +1,3 @@
+HSPLcom/example/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLapp/blik/core/ui/theme/BlikThemeKt;->BlikTheme(ZZZZLkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;II)V
+HSPLapp/blik/feature/chats/ChatsScreenKt;->ChatsScreen(Landroidx/compose/ui/Modifier;)V

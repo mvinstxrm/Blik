@@ -1,0 +1,678 @@
+Build "Blik" — a production-grade, privacy-first messenger. Deliverables:
+(1) native Android client in Kotlin + Jetpack Compose, (2) backend 
+service (Go or Kotlin/Ktor) with WebSocket + REST + PostgreSQL + Redis 
++ S3, (3) infrastructure-as-code (Docker Compose + Terraform + Helm), 
+(4) complete GitHub repository with CI/CD that publishes a signed APK 
+to GitHub Releases on every version tag. Not a prototype — a shippable 
+product.
+
+═══════════════════════════════════════════════
+1. PRODUCT OVERVIEW
+═══════════════════════════════════════════════
+Blik is a messenger for privacy-conscious users (journalists, activists, 
+ordinary users) who want end-to-end encryption, disappearing messages, 
+no metadata logging, and a beautiful minimal interface in black + 
+turquoise. Positioned as "Signal-grade privacy with Telegram-grade 
+polish". Primary markets: RU/KZ first (default +7), then global. 
+Multi-language day one: EN, RU, DE, ES, FR, ZH, AR, TR, UK, KK.
+
+═══════════════════════════════════════════════
+2. BRAND & DESIGN SYSTEM
+═══════════════════════════════════════════════
+- Name: "Blik". Wordmark in app bar, launcher, splash, onboarding.
+- Palette:
+  * Turquoise accent: #00C9B7 primary, #14D6C0 hover/active
+  * Black: #000000 dark bg, #0A0A0A dark surface
+  * White: #FFFFFF light bg, #F7F7F7 light surface
+  * Neutral grays: #8E8E93 muted, #2C2C2E dark divider
+- Material You dynamic color OFF — brand palette is fixed.
+- Typography: Inter or Roboto Flex. Display 34sp / Title 22sp / Body 
+  16sp / Caption 12sp. Rounded geometry.
+- Corner radius scale: 8 / 12 / 16 / 24 / 32 / pill.
+- Animation language: spring (dampingRatio 0.75, stiffness 400) for 
+  buttons; fade-through + shared-axis for navigation; crossfade for 
+  theme and icon changes. Every interactive element has haptic 
+  feedback + press animation (scale 0.92–0.96).
+- Light & dark themes fully specified with identical tokens; animated 
+  transitions via animateColorAsState on every surface.
+
+═══════════════════════════════════════════════
+3. LAUNCHER ICON & IN-APP ICON SWITCHER
+═══════════════════════════════════════════════
+- Adaptive icon 108dp: fully white background, centered turquoise 
+  geometric letter "B" with heavily rounded corners. Optional subtle 
+  detail: inner diagonal cutout or soft glow. Premium look on all 
+  launchers (Pixel, One UI, MIUI).
+- Four variants as <activity-alias> → MainActivity: ic_launcher_white, 
+  ic_launcher_black, ic_launcher_turquoise, ic_launcher_outline.
+- Also generate the monochrome themed icon (Android 13+).
+- Settings → "App Icon": grid of 4 variants, bouncy scale animation, 
+  toast on switch. Uses PackageManager.setComponentEnabledSetting with 
+  DONT_KILL_APP. Choice persists in DataStore, restored on cold start.
+
+═══════════════════════════════════════════════
+4. ONBOARDING FLOW
+═══════════════════════════════════════════════
+Step 1 — Language selection (first launch only)
+- Full-screen list, native names + flags, preselected from device 
+  locale. Animated checkmark. Persist via AppCompatDelegate.
+  setApplicationLocales(); applied immediately without restart.
+  "Continue" slides up when a language is chosen.
+
+Step 2 — Phone number
+- Country code dropdown (flag + code, opens searchable modal with 
+  240+ countries). Default: +7 (RU/KZ).
+- Numeric phone field with live formatting (libphonenumber).
+  Continue enabled only on valid length.
+- Privacy note: "Your number is used only for login."
+
+Step 3 — OTP verification (real SMS)
+- Title "Enter the code"; subtitle "We sent a 6-digit code from 
+  Blik ID to +7 XXX XXX XX XX".
+- 6 auto-advancing OTP boxes; active box pulses in turquoise; error 
+  shake on wrong code.
+- Backend sends via Twilio Verify (or Firebase Auth phone / MessageBird 
+  / local gateway). SMS body: "Blik ID: your code is %CODE%. Do not 
+  share it with anyone. %TIME% min."
+- 30s resend countdown. Rate limit 3 per 10 min per phone, 10 per 
+  hour per IP. Return 429 with Retry-After.
+- OTP: 5-min TTL, single-use, bound to device install ID.
+- Success: issue JWT (15 min) + rotating refresh token (30 days) → 
+  EncryptedSharedPreferences. Create server device-session record.
+
+Step 4 — Registration (only if phone not in DB)
+- Server endpoint POST /auth/lookup returns {exists}. If true → skip 
+  to main. Else → registration.
+- Screen A — Profile: circular photo picker (camera/gallery/default 
+  turquoise B), nickname (2–32 chars, live counter), Next.
+- Screen B — bID: fixed prefix "bID_" rendered as a non-editable chip 
+  on the left. User types 4–20 chars [a-z0-9_]. Live availability 
+  check via WebSocket, debounced 400ms. Animated check/x. Live preview 
+  "Your bID: bID_Tested123" in turquoise. Reserve "admin", "blik", 
+  "support", "help", "system" server-side.
+- Server: UNIQUE index on bID, case-insensitive normalization.
+- After registration: server returns user, client stores profile, 
+  connects WebSocket.
+
+═══════════════════════════════════════════════
+5. MAIN NAVIGATION
+═══════════════════════════════════════════════
+- Single activity; Compose Navigation; 4 top-level destinations.
+- NO top bar buttons on main screen. All actions live in content.
+- Bottom navigation: floating pill container (rounded 32dp, elevated) 
+  with 4 separated oval buttons — Чаты (Chats), Люди (People), 
+  Настройки (Settings), Профиль (Profile). Active fills turquoise; 
+  press animation scale 0.92 spring; icons morph on select (scale 1.1 
+  + slight rotation for gear).
+- Screen transitions: shared-axis X for horizontal tabs.
+
+═══════════════════════════════════════════════
+6. TAB: CHATS
+═══════════════════════════════════════════════
+- Sticky search bar (rounded pill, magnifier, "Search chats and 
+  messages"). Focus expands the pill with animation.
+- First chat at fresh registration: "Blink Alerts" — turquoise rounded-
+  square avatar with white B and verified check. Read-only channel for 
+  official announcements. Chat view hides input/attach/mic; banner 
+  "Read-only channel — announcements from Blik". Messages arrive via 
+  WebSocket push; server side is a special system user.
+- Conversation rows: rounded-square avatar, name, last preview, 
+  timestamp, unread turquoise badge, pin icon for pinned. Staggered 
+  slide-in on first load.
+- Long-press a chat → animated popup: Pin, Mute, Mark as read, Archive, 
+  Delete.
+- Pull-to-refresh → turquoise wave animation.
+- Empty state illustration: "No chats yet. Find people by bID."
+
+═══════════════════════════════════════════════
+7. TAB: PEOPLE
+═══════════════════════════════════════════════
+- Search bar: "Find people by bID, phone, or nickname".
+- Server endpoint GET /users/search?q= with debounce; returns only 
+  public fields. Rate-limited per user.
+- Result cards with animated appearance; tap → profile preview sheet 
+  with "Message" and "Add to contacts".
+- "Invite friends" card with share intent (deep link with bID).
+- Recent contacts grid.
+- Phone-number search opt-in per user (Settings toggle, default OFF).
+
+═══════════════════════════════════════════════
+8. TAB: SETTINGS
+═══════════════════════════════════════════════
+Sections with animated expand/collapse:
+1. Appearance — theme (System/Light/Dark animated sliding thumb), 
+   accent preview, chat wallpaper gradients, font size slider.
+2. App Icon — 4 variants grid (see §3).
+3. Language — change app language, same list as onboarding.
+4. Privacy —
+   * Fingerprint / safety number with QR + copy.
+   * Disappearing messages default (Off/1h/1d/1w) pill selector.
+   * Ghost Mode.
+   * Flash messages default (view-once).
+   * "Allow finding me by phone" toggle.
+   * Session management: active devices with Terminate buttons.
+   * Two-Step Verification: optional password on top of OTP.
+5. Notifications — sound, vibration, Silent Hours schedule (from-to 
+   time-range slider), "Show message preview" toggle.
+6. Data & Storage — cache size, clear cache, auto-download media.
+7. Danger Zone — Panic wipe with hold-to-confirm ring + dialog; 
+   Delete account with 7-day grace period.
+
+═══════════════════════════════════════════════
+9. TAB: PROFILE
+═══════════════════════════════════════════════
+- Large turquoise B avatar with soft glow, tap to change.
+- Nickname editable inline; bID with copy icon (toast "Copied"); QR 
+  code + share deep link (blik.app/u/bID_Tested123).
+- Stats: member since, message count, B-Card shares (local).
+- Buttons: Edit profile, Share my B-Card, Manage devices, Log out.
+
+═══════════════════════════════════════════════
+10. CHAT SCREEN
+═══════════════════════════════════════════════
+- Top bar: back, avatar, name, bID (muted), lock icon, voice call, 
+  video call. Icons animate on press.
+- Bubbles: Telegram-style. Outgoing right, turquoise-tinted (light 
+  #D6F6F2, dark #0B3833). Incoming left neutral. Small tail. Rounded 
+  18dp. Spring scale-in. Single→double tick animation.
+- Long-press bubble → popup: Reply, Forward, Copy, Pin, Blink 
+  (reaction), Select, Delete, Info.
+- Input bar: "+" attach on LEFT (bottom sheet); pill text field with 
+  inline emoji; mic/send morph on RIGHT (crossfade + rotate on typing).
+- Send: optimistic UI, then delivered → read via WebSocket acks.
+- Typing indicator (3 dots) unless Ghost Mode on.
+- Disappearing messages: clock icon in bubble; fade out on expiry with 
+  turquoise dissolve. Server-side ciphertext deletion + local WorkManager 
+  cleanup.
+
+Attach menu (bottom sheet, staggered icons):
+1. Photo/Video — Photo Picker, multi-select, upload to S3 via presigned 
+   URL, client-side compression (Coil).
+2. Camera — capture photo/video via CameraX; can send as Flash 
+   (view-once).
+3. Voice message — hold-to-record, MediaRecorder AAC 32kbps mono, 
+   live waveform, swipe-up to lock, release to send. Playback with 
+   ExoPlayer + animated waveform seekbar + speed 1x/1.5x/2x.
+4. Round video message — CameraX circular crop, max 60s, loop, 
+   circular bubble with play overlay.
+5. Stickers — 8 built-in Lottie packs (12 stickers each). Server table 
+   `sticker_packs` for future additions.
+6. GIFs — real Tenor (or Giphy) integration: search + trending + 
+   categories. Sent as MP4.
+7. Location — real location share (FusedLocationProvider), mini-map 
+   via MapLibre or Google Maps Compose.
+8. Polls — question + 2–10 options + multi-select; server-tracked 
+   votes.
+9. Contact — share contact card (bID + nickname + avatar).
+10. File — GetContent, any type, max 100 MB.
+
+Media flow: presigned URL → direct upload to S3/MinIO → send message 
+with mediaId. Media encrypted client-side with per-message key (key 
+wrapped with recipient session key).
+
+═══════════════════════════════════════════════
+11. VOICE & VIDEO CALLS (real WebRTC)
+═══════════════════════════════════════════════
+- LiveKit (open source SFU, self-hosted) or Jitsi Meet.
+- Client: LiveKit Android SDK. TURN/STUN via coturn.
+- Flow:
+  1. Caller taps call → POST /calls/initiate → server returns roomToken 
+     + roomName.
+  2. Server sends WS event `call.incoming` to callee.
+  3. Callee sees full-screen incoming-call UI with pulsing turquoise 
+     rings + accept/decline.
+  4. Both join LiveKit room.
+- UI:
+  * Voice call: large avatar with pulsing turquoise glow, timer, mute 
+    / speaker / camera-off / end-call circular buttons (spring press, 
+    hold-to-slide-to-end).
+  * Video call: full-screen remote video, draggable PiP local preview, 
+    camera flip, background blur (LiveKit filter).
+  * Android 12+ PiP mode on background.
+- Missed calls: post a chat message "Missed voice/video call" with 
+  call-back button.
+- Group calls: up to 8 participants, grid layout, speech-active 
+  highlight in turquoise.
+- E2EE on top of WebRTC: LiveKit SFrame, keys derived from Blik session 
+  keys via Signal protocol.
+
+═══════════════════════════════════════════════
+12. ENCRYPTION & PRIVACY ARCHITECTURE
+═══════════════════════════════════════════════
+- E2EE: Signal Protocol via libsignal-client (org.signal:libsignal-
+  android).
+- On first login generate:
+  * Identity key pair (Curve25519) in Android Keystore (StrongBox 
+    where available).
+  * Signed pre-key, batch of 100 one-time pre-keys, uploaded as public.
+- Session initiation: X3DH handshake on first message.
+- Message encryption: Double Ratchet (forward secrecy + post-compromise 
+  security). Fresh chain key per message.
+- Group messaging: Sender Keys (Signal Groups v2) up to 100 members; 
+  MLS via OpenMLS beyond.
+- Media encryption: AES-256-GCM with random per-file key; key encrypted 
+  with recipient session key, sent in the message envelope.
+- Local storage:
+  * Messages: SQLCipher-encrypted Room DB; key in Keystore; optional 
+    biometric unlock.
+  * Preferences: EncryptedSharedPreferences AES-256-GCM master key 
+    from Keystore.
+  * Media cache: encrypted file blobs.
+- Server never sees plaintext. Stores only: hashed sender/recipient, 
+  ciphertext envelope, timestamps, delivery state.
+- Metadata minimization:
+  * No logging of content or participant names.
+  * Contact discovery via private set intersection (PSI) or blinded 
+    phone hashes.
+  * Sealed sender (optional, like Signal).
+- Panic wipe: Keystore alias removal + crypto-erase DB key + 
+  DataStore clear + server account deletion request.
+- Biometric lock: optional app gate on launch.
+- FLAG_SECURE on chat and call screens.
+- Root/jailbreak soft detection.
+- Certificate pinning to backend host.
+- Anti-screenshot on sensitive screens; anti-screenrecord on calls.
+
+═══════════════════════════════════════════════
+13. UNIQUE DIFFERENTIATING FEATURES
+═══════════════════════════════════════════════
+1. Blink reaction — double-tap a message → turquoise pulse ripple + 
+   haptic buzz. Single reaction type, minimal by design.
+2. Flash messages — long-press "+" → "Send a Flash". View-once with 
+   5-second countdown ring; screen dims outside message; server deletes 
+   ciphertext after first view.
+3. Ghost Mode — Settings → Privacy. ON: hides read receipts, typing, 
+   last seen, online status; profile shows ghost icon. Server respects 
+   flag, never broadcasts presence.
+4. B-Card — shareable animated identity card (turquoise gradient, 
+   nickname, bID, QR). Generated via Compose, share sheet + save to 
+   gallery. QR encodes blik.app/u/bID_Tested123.
+5. Panic triple-tap — triple-tap the Blik wordmark on Chats → wipe. 
+   3-second cancelable toast, then crypto-erase.
+6. Silent Hours — schedule (from-to slider). During silent hours: no 
+   pushes, moon badge on app icon, DND mode with subtle moon icon in 
+   chat list.
+7. Turkish ticker — pull-to-refresh on Chats: turquoise wave across the 
+   list. Purely aesthetic.
+8. B-Moments — 24h ephemeral stories (photo/video) visible to contacts. 
+   E2EE, auto-delete after 24h.
+9. Nearby Blik — opt-in BLE + Nearby Messages API to share bID with 
+   nearby Blik users. Fully opt-in, off by default.
+
+═══════════════════════════════════════════════
+14. BACKEND ARCHITECTURE
+═══════════════════════════════════════════════
+Language: Go (preferred) or Kotlin/Ktor. Modular monolith with clean 
+service boundaries for future microservices.
+
+Services:
+- auth-service: phone login, OTP (Twilio), JWT, refresh tokens, 
+  device sessions.
+- user-service: profile CRUD, bID uniqueness, search, avatar upload, 
+  session management.
+- message-service: envelope routing, storage, receipts, typing events, 
+  disappearing sweepers.
+- media-service: presigned URLs to S3/MinIO, thumbnails, CDN signing.
+- call-service: LiveKit room tokens, signaling, missed-call records.
+- presence-service: Redis-backed presence, typing, last-seen (respects 
+  Ghost Mode).
+- push-service: FCM integration, Silent Hours honor.
+- notification-service: Blink Alerts broadcasts.
+
+Transport:
+- WebSocket (Ktor/gorilla/centrifugo) for realtime. Binary frames, 
+  protobuf envelopes. Heartbeat 30s. Auto-reconnect with exponential 
+  backoff + replay from last cursor.
+- REST for non-realtime (upload URLs, profile, search).
+- gRPC between services.
+
+Storage:
+- PostgreSQL 16: users, devices, sessions, bIDs, contacts, messages 
+  (ciphertext only), media metadata, channels, stickers, calls, polls, 
+  moments.
+- Redis: presence, typing, rate limits, session cache, pub/sub.
+- S3/MinIO: encrypted media blobs.
+- ClickHouse (optional): anonymized aggregate analytics (opt-in only, 
+  default OFF).
+
+Message envelope (server stores only):
+{
+  "id": "uuid",
+  "senderId": "hashed",
+  "recipientId": "hashed",
+  "ciphertext": "base64",
+  "ratchetHeader": "base64",
+  "contentType": "text|voice|video|sticker|gif|file|location|poll|contact|flash",
+  "mediaId": "uuid|null",
+  "expiresAt": "timestamp|null",
+  "viewOnce": "bool",
+  "createdAt": "timestamp",
+  "state": "pending|delivered|read"
+}
+
+API contract (OpenAPI 3.1):
+POST /auth/request-otp {phone, installId}
+POST /auth/verify-otp {phone, code, installId}
+POST /auth/lookup {phone} → {exists}
+POST /auth/register {phone, nickname, bID, avatarUrl, identityKey, 
+  signedPreKey, oneTimePreKeys[]}
+POST /auth/refresh {refreshToken}
+POST /auth/logout
+DELETE /auth/account
+GET  /users/me
+PATCH /users/me {nickname?, avatarUrl?, ghostMode?, allowPhoneSearch?}
+GET  /users/search?q=...
+GET  /users/{bID}
+POST /users/me/avatar (presigned)
+GET  /chats
+POST /chats {recipientId}
+GET  /chats/{id}/messages?before=cursor&limit=50
+POST /chats/{id}/messages {envelope}
+PATCH /messages/{id}/state {state}
+DELETE /messages/{id}
+POST /messages/{id}/blink
+POST /media/presign {mimeType, size, purpose}
+POST /media/{id}/finalize
+POST /calls/initiate {calleeId, type: voice|video}
+POST /calls/{id}/accept|decline|end
+GET  /stickers/packs
+GET  /gif/search?q=... (Tenor proxy)
+GET  /moments/feed
+POST /moments {mediaId, caption}
+
+WebSocket events: message.new, message.delivered, message.read, 
+typing.start, typing.stop, presence.update, call.incoming, 
+call.accepted, call.ended, moment.new, channel.post.
+
+Server security:
+- JWT EdDSA; access 15 min, refresh rotating.
+- Rate limiting via Redis: per-IP, per-user, per-endpoint.
+- WAF/DDoS via Cloudflare.
+- Auth on all except /auth/*.
+- Logs stripped of PII; IP hashed after 24h.
+- Automated encrypted backups, 30-day retention.
+- Secrets in Vault/AWS Secrets Manager.
+
+Infra:
+- Docker Compose for local dev.
+- Kubernetes/Helm for production.
+- Terraform for AWS (VPC, RDS, ElastiCache, S3, ALB, EKS).
+- LiveKit + coturn on dedicated nodes.
+- GitHub Actions CI/CD.
+
+═══════════════════════════════════════════════
+15. ANDROID CLIENT ARCHITECTURE
+═══════════════════════════════════════════════
+- Kotlin 2.x, Compose, Material 3, MVVM + Clean Architecture.
+- Multi-module: :core:ui, :core:crypto, :core:network, :core:data, 
+  :feature:auth, :feature:chats, :feature:people, :feature:settings, 
+  :feature:profile, :feature:calls, :app. Single-activity navigation.
+- Dependencies:
+  Compose BOM, Navigation-Compose, Hilt, Coroutines/Flow, Retrofit + 
+  OkHttp, Ktor-Client WebSockets, Coil, ExoPlayer, CameraX, LiveKit-
+  Android, libsignal-client, SQLCipher, DataStore + 
+  EncryptedSharedPreferences, WorkManager, Lottie-Android, 
+  libphonenumber, Accompanist, Firebase Messaging, MapLibre, Tenor SDK.
+- Offline-first: Room cache, sync cursor, retry queue via WorkManager.
+- Push: FCM data messages wake the app, decrypt, post notifications.
+- Background sync via WorkManager every 15 min when app not running.
+- Deep links: blik.app/u/<bID>, blik.app/c/<chatId>. App Links.
+
+═══════════════════════════════════════════════
+16. TESTING & QUALITY
+═══════════════════════════════════════════════
+- Unit tests: crypto (encrypt/decrypt, ratchet), bID validation, 
+  envelope serialization, OTP flow.
+- Integration tests: register → login → send → receive → read against 
+  local Docker backend.
+- UI tests (Compose): theme switch, icon switch, attach sheet, voice 
+  recording, call flow.
+- Security: ciphertext in SQLCipher, no plaintext in logcat, 
+  FLAG_SECURE, certificate pinning.
+- Performance: cold start < 1.5s, message send < 200ms on Wi-Fi.
+- Accessibility: TalkBack labels on all controls, min 48dp touch 
+  targets.
+
+═══════════════════════════════════════════════
+17. SUCCESS CRITERIA
+═══════════════════════════════════════════════
+- Full Android project compiles clean on latest Android Studio.
+- Backend runs via `docker compose up`.
+- Fresh install: language → phone (+7 default) → real SMS "Blik ID" → 
+  OTP → registration (photo, nickname, bID with locked prefix) → main 
+  with Blink Alerts.
+- Second login same phone skips registration.
+- Two devices: E2EE messaging with ratchet forward secrecy.
+- Voice + video calls connect < 3s on good network.
+- Voice messages, round video, stickers, GIFs, files all work.
+- Blink, Flash, Ghost, B-Card, Panic triple-tap, Silent Hours, 
+  pull-to-refresh wave, B-Moments — all functional.
+- Theme, language, icon — persist across cold start.
+- Panic wipe clears local + server, returns to onboarding.
+
+═══════════════════════════════════════════════
+18. CONSTRAINTS
+═══════════════════════════════════════════════
+- If environment cannot spin up live backend: deliver full Android 
+  client wired to configurable MessageTransport + complete backend 
+  spec (OpenAPI + SQL + diagrams) for 1:1 implementation.
+- If libsignal-client cannot compile: include in Gradle with 
+  CryptoProvider fallback (Keystore + AES-GCM) keeping UI demo-able; 
+  document swap-in path.
+- Third-party keys (Twilio, Tenor, LiveKit) → BuildConfig / remote 
+  config with clear TODOs.
+- Every feature in §1–§17 either fully implemented OR scaffolded with 
+  documented one-step swap-in.
+- Do not omit any unique feature (§13) — they are the product's 
+  identity.
+
+═══════════════════════════════════════════════
+19. GITHUB PACKAGING, CI/CD & RELEASE PIPELINE
+═══════════════════════════════════════════════
+Deliver as a production-ready GitHub repository with automatic APK 
+builds and GitHub Releases.
+
+19.1 Repository structure (monorepo)
+  /
+  ├── .github/
+  │   ├── workflows/
+  │   │   ├── android-ci.yml
+  │   │   ├── android-release.yml
+  │   │   ├── backend-ci.yml
+  │   │   └── codeql.yml
+  │   ├── ISSUE_TEMPLATE/bug_report.md + feature_request.md
+  │   ├── PULL_REQUEST_TEMPLATE.md
+  │   └── dependabot.yml
+  ├── android/
+  │   ├── app/ core/ feature/
+  │   ├── build.gradle.kts, settings.gradle.kts, gradle.properties
+  │   └── gradle/libs.versions.toml
+  ├── backend/         (Go or Ktor)
+  ├── infra/           (Terraform + Helm + Compose)
+  ├── docs/            (ARCHITECTURE, API, SECURITY, PRIVACY, 
+  │                     THREAT_MODEL, CONTRIBUTING, DEPLOYMENT, 
+  │                     CHANGELOG, RELEASING, screenshots/)
+  ├── openapi/blik.openapi.yaml
+  ├── docker-compose.yml
+  ├── .editorconfig, .gitignore, .gitattributes
+  ├── LICENSE (AGPL-3.0)
+  ├── README.md
+  └── SECURITY.md
+
+19.2 README.md requirements
+- Logo (turquoise B), tagline, badges:
+  * Android CI status
+  * Release workflow status
+  * Latest release version + APK download link
+  * License (AGPL-3.0)
+  * Downloads count (shields.io)
+- Short pitch + "Why Blik?" bullets.
+- Screenshot gallery (light + dark, 4–6 images).
+- Quick start:
+  * "Download latest APK" button → 
+    https://github.com/<owner>/blik/releases/latest
+  * "adb install blik-<version>.apk"
+  * "Build from source" (JDK 17, Android Studio Ladybug+, SDK 35, 
+    ./gradlew assembleRelease).
+- Architecture overview with Mermaid diagram (client ↔ backend ↔ 
+  LiveKit ↔ S3).
+- Security summary + link to docs/THREAT_MODEL.md.
+- Contributing + Code of Conduct links.
+- License footer.
+
+19.3 Gradle signing configuration
+- app/build.gradle.kts:
+  * Load keystore from env:
+    - ANDROID_KEYSTORE_BASE64
+    - ANDROID_KEYSTORE_PASSWORD
+    - ANDROID_KEY_ALIAS
+    - ANDROID_KEY_PASSWORD
+  * signingConfigs.release from env, fallback to debug for local dev.
+  * buildTypes.release { isMinifyEnabled = true; 
+    isShrinkResources = true; proguardFiles(...) }
+  * versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 1
+  * versionName = System.getenv("VERSION_NAME") ?: "0.0.0"
+- R8/ProGuard keep rules: libsignal, LiveKit, Retrofit, Ktor, 
+  SQLCipher, Lottie, Coil, Room, Hilt, ExoPlayer, FCM, Tenor.
+- Release overrides: disable Logcat via BuildConfig.DEBUG checks.
+- splits { abi { isEnable = true; isUniversalApk = true } } — 
+  universal APK + per-ABI splits.
+- Produce both APK and AAB.
+
+19.4 android-ci.yml (on push/PR to main)
+Jobs:
+1. lint — JDK 17 (temurin), Android SDK, Gradle cache, 
+   `./gradlew ktlintCheck detekt`.
+2. unit-test — `./gradlew testDebugUnitTest`, upload reports.
+3. build-debug — `./gradlew assembleDebug`, upload APK (7d retention).
+4. build-release-unsigned — `./gradlew assembleRelease 
+   -PskipSigning=true`.
+5. security-scan — CodeQL (Java/Kotlin + Go), OSV-Scanner, gitleaks 
+   pre-commit hint.
+Fail pipeline on any failure.
+
+19.5 android-release.yml (on tag v*.*.* or workflow_dispatch)
+Triggers:
+  on:
+    push: { tags: ['v*.*.*'] }
+    workflow_dispatch:
+      inputs: version_name, version_code
+Steps:
+1. Checkout full history.
+2. Compute version:
+   - From tag: VERSION_NAME=${GITHUB_REF#refs/tags/v}, 
+     VERSION_CODE=$(git rev-list --count HEAD).
+   - From dispatch: from inputs.
+   - Export env + -P Gradle properties.
+3. Setup JDK 17 + Android SDK + Gradle cache.
+4. Decode keystore:
+   echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > keystore.jks
+5. Build: `./gradlew clean assembleRelease bundleRelease`.
+6. Locate outputs:
+   android/app/build/outputs/apk/release/app-universal-release.apk
+   android/app/build/outputs/bundle/release/app-release.aab
+7. Rename:
+   blik-${VERSION_NAME}-universal.apk
+   blik-${VERSION_NAME}.aab
+8. Generate SHA256SUMS.txt.
+9. Auto-generated release notes from conventional commits since last 
+   tag; prepend "Blik v${VERSION_NAME}" header + short description 
+   from CHANGELOG.md.
+10. softprops/action-gh-release@v2:
+    - tag_name, name "Blik v${VERSION_NAME}"
+    - body: notes + install instructions + SHA256SUMS + threat-model 
+      link
+    - prerelease if version contains '-'
+    - files: APK + AAB + SHA256SUMS.txt
+11. Delete keystore (`if: always()`).
+12. Optional Discord/Telegram webhook notification.
+
+19.6 Required GitHub secrets (document in docs/DEPLOYMENT.md)
+- ANDROID_KEYSTORE_BASE64
+- ANDROID_KEYSTORE_PASSWORD
+- ANDROID_KEY_ALIAS
+- ANDROID_KEY_PASSWORD
+- (optional) DISCORD_WEBHOOK_URL
+- (optional) TELEGRAM_RELEASE_BOT_TOKEN + CHAT_ID
+- (backend, if present) POSTGRES_URL, JWT_SECRET, TWILIO_*, 
+  TENOR_API_KEY, LIVEKIT_*, S3_*
+Keystore generation (one-time):
+  keytool -genkey -v -keystore blik-release.jks -keyalg RSA \
+    -keysize 4096 -validity 10000 -alias blik
+  base64 -w0 blik-release.jks > blik-release.jks.b64
+Emphasize: MUST be backed up offline — losing it prevents future 
+updates.
+
+19.7 Versioning
+- SemVer 2.0.0, annotated git tags `v1.0.0`.
+- CHANGELOG.md: Keep a Changelog 1.1.0.
+- Every tag bumps versionCode (commit count or manual); never reuse.
+- Pre-release tags (`-beta1`) marked prerelease on GitHub; do NOT 
+  update "latest" badge.
+
+19.8 APK metadata
+- Application ID: app.blik.messenger (stable forever).
+- Label: "Blik".
+- minSdk 26, targetSdk 35, compileSdk 35.
+- FileProvider + res/xml/file_paths.xml for B-Card and media.
+- Baseline profile (app/src/main/baseline-prof.txt).
+- network_security_config.xml — cert pinning, cleartext disabled.
+- backup_rules.xml + data_extraction_rules.xml exclude 
+  EncryptedSharedPreferences, SQLCipher DB, Keystore data.
+
+19.9 Repo hygiene
+- .gitignore: *.jks, *.keystore, local.properties, .env, *.iml, 
+  .idea/, build/, .gradle/, captures/, .DS_Store, *.log, secrets.*.
+- .editorconfig: UTF-8, LF, 4-space Kotlin, 2-space YAML/MD.
+- .pre-commit-config.yaml: ktlint, gofmt, gitleaks, yamllint 
+  (optional, documented).
+- Dependabot: weekly Gradle / Actions / Go updates.
+- CODEOWNERS: crypto/ and auth/ require review.
+- Branch protection (docs/CONTRIBUTING.md): PR review, CI pass, 
+  up-to-date branch.
+- GitHub Security Advisories + private vulnerability reporting 
+  enabled; SECURITY.md with contact + PGP key placeholder.
+
+19.10 Post-release checklist (docs/RELEASING.md)
+1. Bump versionCode.
+2. Update CHANGELOG.md (Unreleased → vX.Y.Z).
+3. Verify SECURITY.md contacts current.
+4. `./gradlew check` locally.
+5. `./gradlew assembleRelease` with local keystore.
+6. Commit, tag vX.Y.Z (annotated), push --tags.
+7. Wait for GitHub Actions to publish release.
+8. Download APK, install on clean device, smoke test:
+   onboarding → login → main; send text/voice/sticker/file; start 
+   voice call; toggle theme, icon, language; panic wipe → onboarding.
+9. Verify SHA256SUMS.txt matches.
+10. Announce in Blink Alerts + social.
+
+19.11 Final deliverable of §19
+- Push to GitHub → android-ci.yml passes on first commit.
+- `git tag v0.1.0 && git push --tags` → android-release.yml builds 
+  and publishes signed APK + AAB to Releases with zero manual steps.
+- README renders with working badges + direct APK download link.
+- docs/DEPLOYMENT.md reproduces keystore setup in < 10 min.
+- Repo looks like a real, maintained OSS project — ready to be 
+  starred, forked, and shipped.
+
+═══════════════════════════════════════════════
+20. START
+═══════════════════════════════════════════════
+Generate in this order:
+1. Full Android project (multi-module, compilable).
+2. Full backend repo (Go or Ktor, Docker Compose).
+3. OpenAPI 3.1 contract + DB schema (SQL files).
+4. Infra templates (Terraform + Helm skeleton with TODO placeholders).
+5. docs/ (all files listed in §19.1).
+6. .github/workflows/ (android-ci.yml, android-release.yml, 
+   backend-ci.yml, codeql.yml).
+7. README.md with badges, screenshots, quick start, and direct APK 
+   download link to /releases/latest.
+
+Priority order: auth → chat → E2EE → messages → calls → media → 
+unique features → animations & polish → CI/CD & release pipeline. 
+Keep the build green at every step. Every feature from §1–§19 must 
+be either fully implemented or scaffolded with a documented one-step 
+swap-in path. Deliver a repo ready to be pushed to GitHub and 
+released as v0.1.0.
