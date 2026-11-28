@@ -76,8 +76,15 @@ jobs:
           IN_STORE_PASS: "${{ secrets.STORE_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}"
           IN_KEY_PASS: "${{ secrets.KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}"
         run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+          if [ ! -f debug.keystore ]; then
+            if [ -s debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -noprompt -keystore debug.keystore \
+                -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass android -keypass android \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
           KEYSTORE_TARGET="${{ github.workspace }}/release.jks"
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
