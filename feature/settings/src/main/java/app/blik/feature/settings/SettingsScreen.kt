@@ -219,9 +219,9 @@ class SettingsViewModel(
 
     fun clearCache(context: Context): Long = settingsRepo.clearLocalCache(context) / 1024L
 
-    fun panicWipe(onWiped: () -> Unit) {
+    fun panicWipe(credentialManager: androidx.credentials.CredentialManager? = null, onWiped: () -> Unit) {
         viewModelScope.launch {
-            authRepository.panicWipe()
+            authRepository.panicWipe(credentialManager)
             onWiped()
         }
     }
@@ -798,7 +798,8 @@ fun SettingsScreen(
                 Button(
                     onClick = {
                         showPanicConfirmDialog = false
-                        viewModel.panicWipe(onPanicWiped)
+                        val cm = androidx.credentials.CredentialManager.create(context)
+                        viewModel.panicWipe(cm, onPanicWiped)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = BlikPalette.DangerRed),
                 ) {

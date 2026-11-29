@@ -58,7 +58,8 @@ class DisappearingMessageWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
-        val db = BlikAppContainer.get(applicationContext).database
+        val db = BlikAppContainer.getOrNull()?.database
+            ?: BlikDatabase.create(applicationContext, app.blik.core.crypto.AndroidSecureTokenStore(applicationContext))
         val now = System.currentTimeMillis()
         db.messageDao().deleteExpired(now)
         db.momentDao().deleteExpired(now)

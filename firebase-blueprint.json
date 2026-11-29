@@ -1,0 +1,221 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile owned exclusively by the signed-in Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching the document ID." },
+        "bID": { "type": "string", "description": "Public Blik handle prefixed with bID_." },
+        "bIDLower": { "type": "string", "description": "Lowercase bare handle without bID_ prefix." },
+        "nickname": { "type": "string", "description": "Display nickname." },
+        "email": { "type": "string", "description": "Google account email isolated to owner." },
+        "status": { "type": "string", "description": "Mood or status line." },
+        "avatarUrl": { "type": "string", "description": "Optional remote profile photo URL." },
+        "identityKey": { "type": "string", "description": "Public Curve25519 identity fingerprint." },
+        "online": { "type": "boolean", "description": "Presence state." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of account creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["userId", "bID", "bIDLower", "nickname", "status", "identityKey", "online", "createdAt", "updatedAt"]
+    },
+    "BidEntry": {
+      "title": "BidEntry",
+      "description": "Non-PII public lookup document keyed by lowercase bare bID handle for exact cross-device discovery.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "bID": { "type": "string", "description": "Formatted handle bID_<handle>." },
+        "bIDLower": { "type": "string", "description": "Lowercase handle matching document ID." },
+        "nickname": { "type": "string", "description": "Public display nickname." },
+        "status": { "type": "string", "description": "Public mood or status." },
+        "avatarUrl": { "type": "string", "description": "Optional remote avatar URL." },
+        "identityKey": { "type": "string", "description": "Public Curve25519 identity key." },
+        "online": { "type": "boolean", "description": "Online flag." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of claim." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["userId", "bID", "bIDLower", "nickname", "status", "identityKey", "online", "createdAt", "updatedAt"]
+    },
+    "FriendRequest": {
+      "title": "FriendRequest",
+      "description": "Cross-device friend request between two Blik users.",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string" },
+        "toUid": { "type": "string" },
+        "participantUids": { "type": "array", "description": "Two sorted UIDs [minUid, maxUid]." },
+        "fromBid": { "type": "string" },
+        "fromNickname": { "type": "string" },
+        "fromIdentityKey": { "type": "string" },
+        "toBid": { "type": "string" },
+        "toNickname": { "type": "string" },
+        "toIdentityKey": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "fromUid",
+        "toUid",
+        "participantUids",
+        "fromBid",
+        "fromNickname",
+        "fromIdentityKey",
+        "toBid",
+        "toNickname",
+        "toIdentityKey",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SharedChat": {
+      "title": "SharedChat",
+      "description": "1:1 conversation room shared between two authenticated users.",
+      "type": "object",
+      "properties": {
+        "participantUids": { "type": "array", "description": "Two sorted UIDs [p1Uid, p2Uid]." },
+        "p1Uid": { "type": "string" },
+        "p1Bid": { "type": "string" },
+        "p1Name": { "type": "string" },
+        "p2Uid": { "type": "string" },
+        "p2Bid": { "type": "string" },
+        "p2Name": { "type": "string" },
+        "lastMessagePreview": { "type": "string" },
+        "lastSenderUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "participantUids",
+        "p1Uid",
+        "p1Bid",
+        "p1Name",
+        "p2Uid",
+        "p2Bid",
+        "p2Name",
+        "lastMessagePreview",
+        "lastSenderUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Real-time message document inside a shared chat.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderBid": { "type": "string" },
+        "participantUids": { "type": "array", "description": "Denormalized participant UIDs from parent chat." },
+        "contentType": { "type": "string" },
+        "plaintextPreview": { "type": "string" },
+        "ciphertextBase64": { "type": "string" },
+        "ratchetHeaderBase64": { "type": "string" },
+        "replyToId": { "type": "string" },
+        "replyPreview": { "type": "string" },
+        "pollJson": { "type": "string" },
+        "contactBid": { "type": "string" },
+        "contactName": { "type": "string" },
+        "locationLat": { "type": "number" },
+        "locationLng": { "type": "number" },
+        "effectType": { "type": "string" },
+        "mediaUri": { "type": "string" },
+        "reactionsJson": { "type": "string" },
+        "blinkCount": { "type": "integer" },
+        "state": { "type": "string", "enum": ["sent", "delivered", "read"] },
+        "viewOnce": { "type": "boolean" },
+        "viewed": { "type": "boolean" },
+        "silent": { "type": "boolean" },
+        "edited": { "type": "boolean" },
+        "pinned": { "type": "boolean" },
+        "expiresAtEpochMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "chatId",
+        "senderUid",
+        "senderBid",
+        "participantUids",
+        "contentType",
+        "plaintextPreview",
+        "ciphertextBase64",
+        "ratchetHeaderBase64",
+        "reactionsJson",
+        "blinkCount",
+        "state",
+        "viewOnce",
+        "viewed",
+        "silent",
+        "edited",
+        "pinned",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CallSignal": {
+      "title": "CallSignal",
+      "description": "Real-time voice/video call invitation and state document.",
+      "type": "object",
+      "properties": {
+        "callerUid": { "type": "string" },
+        "calleeUid": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "callerBid": { "type": "string" },
+        "callerName": { "type": "string" },
+        "calleeBid": { "type": "string" },
+        "calleeName": { "type": "string" },
+        "chatId": { "type": "string" },
+        "video": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ringing", "accepted", "ended", "missed", "declined"] },
+        "durationSec": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "callerUid",
+        "calleeUid",
+        "participantUids",
+        "callerBid",
+        "callerName",
+        "calleeBid",
+        "calleeName",
+        "chatId",
+        "video",
+        "status",
+        "durationSec",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only private profile document."
+    },
+    "/bids/{bidHandle}": {
+      "schema": { "$ref": "#/entities/BidEntry" },
+      "description": "Exact-get non-PII bID directory for cross-device peer discovery."
+    },
+    "/friend_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/FriendRequest" },
+      "description": "Cross-device friend requests scoped to participantUids."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/SharedChat" },
+      "description": "1:1 shared chats scoped to participantUids."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time messages inside a shared chat with denormalized participantUids."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSignal" },
+      "description": "Real-time call signaling documents scoped to participantUids."
+    }
+  }
+}

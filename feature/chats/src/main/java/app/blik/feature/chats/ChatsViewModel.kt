@@ -4,8 +4,11 @@ import android.content.Context
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 import app.blik.core.data.AuthRepository
 import app.blik.core.data.BlikPreferencesStore
 import app.blik.core.data.BlikUserPreferences
@@ -95,6 +98,9 @@ class ChatsViewModel(
     private val _scheduledSends = MutableStateFlow<List<ScheduledSend>>(emptyList())
     val scheduledSends: StateFlow<List<ScheduledSend>> = _scheduledSends.asStateFlow()
 
+    val cloudError: StateFlow<String?> = chatRepository.cloudError
+    fun clearCloudError() = chatRepository.clearCloudError()
+
     val prefs: StateFlow<BlikUserPreferences> = prefsStore.preferences.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
@@ -170,7 +176,7 @@ class ChatsViewModel(
         }
     }
 
-    fun triggerPanicTripleTap(onWiped: () -> Unit) {
+    fun triggerPanicTripleTap(credentialManager: CredentialManager? = null, onWiped: () -> Unit) {
         if (panicJob?.isActive == true) return
         panicJob = viewModelScope.launch {
             for (sec in 3 downTo 1) {
@@ -178,7 +184,7 @@ class ChatsViewModel(
                 delay(1000L)
             }
             _panicCountdown.value = null
-            authRepository.panicWipe()
+            authRepository.panicWipe(credentialManager)
             onWiped()
         }
     }
@@ -186,6 +192,17 @@ class ChatsViewModel(
     fun cancelPanicCountdown() {
         panicJob?.cancel()
         _panicCountdown.value = null
+    }
+
+    fun startChatMessagesSync(chatId: String) {
+        val uid = Firebase.auth.currentUser?.uid ?: prefs.value.userId
+        if (uid.isNotBlank()) {
+            chatRepository.startChatMessagesSync(chatId, uid)
+        }
+    }
+
+    fun stopChatMessagesSync(chatId: String) {
+        chatRepository.stopActiveChatMessagesSync(chatId)
     }
 
     fun observeChat(chatId: String): Flow<ChatEntity?> = chatRepository.observeChat(chatId)

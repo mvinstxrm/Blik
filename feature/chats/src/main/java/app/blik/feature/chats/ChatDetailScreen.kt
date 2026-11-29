@@ -176,8 +176,21 @@ fun ChatDetailScreen(
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
     val gifs by viewModel.gifResults.collectAsStateWithLifecycle()
     val scheduledSends by viewModel.scheduledSends.collectAsStateWithLifecycle()
+    val cloudError by viewModel.cloudError.collectAsStateWithLifecycle()
     val chatScheduled = remember(scheduledSends, chatId) { scheduledSends.filter { it.chatId == chatId } }
     val isRu = prefs.language.code == "ru"
+
+    DisposableEffect(chatId) {
+        viewModel.startChatMessagesSync(chatId)
+        onDispose { viewModel.stopChatMessagesSync(chatId) }
+    }
+
+    LaunchedEffect(cloudError) {
+        if (!cloudError.isNullOrBlank()) {
+            Toast.makeText(context, cloudError, Toast.LENGTH_SHORT).show()
+            viewModel.clearCloudError()
+        }
+    }
 
     DisposableEffect(prefs.screenSecurityEnabled) {
         SecurityIntegrity.setFlagSecure(activity, prefs.screenSecurityEnabled)

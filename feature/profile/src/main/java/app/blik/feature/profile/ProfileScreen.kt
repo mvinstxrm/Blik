@@ -124,19 +124,19 @@ class ProfileViewModel(
     fun updateNickname(name: String) {
         if (name.trim().length < 2) return
         viewModelScope.launch {
-            prefsStore.updateProfile(nickname = name.trim().take(32))
+            authRepository.updateProfileRemote(nickname = name.trim().take(32))
         }
     }
 
     fun updateAvatar(uri: String?) {
         viewModelScope.launch {
-            prefsStore.updateProfile(avatarUrl = uri)
+            authRepository.updateProfileRemote(avatarUrl = uri)
         }
     }
 
     fun updateStatus(status: String) {
         viewModelScope.launch {
-            prefsStore.updateProfile(status = status.trim().take(48))
+            authRepository.updateProfileRemote(status = status.trim().take(48))
         }
     }
 
@@ -146,9 +146,9 @@ class ProfileViewModel(
         }
     }
 
-    fun logout(onLoggedOut: () -> Unit) {
+    fun logout(credentialManager: androidx.credentials.CredentialManager? = null, onLoggedOut: () -> Unit) {
         viewModelScope.launch {
-            authRepository.logout()
+            authRepository.logout(credentialManager)
             onLoggedOut()
         }
     }
@@ -467,7 +467,10 @@ fun ProfileScreen(
                 }
 
                 OutlinedButton(
-                    onClick = { viewModel.logout(onLoggedOut) },
+                    onClick = {
+                        val cm = androidx.credentials.CredentialManager.create(context)
+                        viewModel.logout(cm, onLoggedOut)
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)

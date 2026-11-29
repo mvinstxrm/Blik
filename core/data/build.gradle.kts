@@ -23,6 +23,13 @@ dependencies {
   api(project(":core:network"))
   implementation(project(":core:ui"))
 
+  api(platform(libs.firebase.bom))
+  api(libs.firebase.firestore)
+  api(libs.firebase.auth)
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services)
+  implementation(libs.googleid)
+
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.datastore.preferences)
   implementation(libs.androidx.room.ktx)

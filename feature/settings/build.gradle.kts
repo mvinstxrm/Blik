@@ -24,6 +24,7 @@ android {
 dependencies {
   implementation(project(":core:ui"))
   implementation(project(":core:data"))
+  implementation(libs.androidx.credentials)
   implementation(libs.androidx.appcompat)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.viewmodel.compose)

@@ -121,4 +121,25 @@
     <string name="profile_manage_devices">Устройства</string>
     <string name="profile_logout">Выйти</string>
     <string name="profile_status_hint">Статус / настроение</string>
+
+    <string name="auth_google_title">Вход в Blik</string>
+    <string name="auth_google_subtitle">Войдите через Google, чтобы общаться с реальными пользователями по bID на разных устройствах.</string>
+    <string name="auth_google_button">Войти через Google</string>
+    <string name="auth_google_signing_in">Выполняется вход…</string>
+    <string name="auth_checking_account">Синхронизация профиля Blik…</string>
+    <string name="people_friend_requests">Заявки в друзья</string>
+    <string name="people_incoming_request">Хочет добавить вас в друзья</string>
+    <string name="people_outgoing_request">Заявка отправлена • Ожидание</string>
+    <string name="people_accept">Принять</string>
+    <string name="people_decline">Отклонить</string>
+    <string name="people_cancel_request">Отменить</string>
+    <string name="people_send_request">В друзья</string>
+    <string name="people_lookup_bid">Найти</string>
+    <string name="people_user_not_found">Пользователь с таким bID не найден.</string>
+    <string name="people_request_sent">Заявка в друзья отправлена!</string>
+    <string name="people_request_accepted">Заявка в друзья принята</string>
+    <string name="people_your_bid_label">Ваш bID: %1$s</string>
+    <string name="call_incoming_voice">Входящий аудиозвонок</string>
+    <string name="call_incoming_video">Входящий видеозвонок</string>
+    <string name="call_answer">Ответить</string>
 </resources>

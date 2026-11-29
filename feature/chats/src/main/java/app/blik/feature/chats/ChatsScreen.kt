@@ -171,8 +171,9 @@ fun ChatsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
+                        val cm = remember(context) { androidx.credentials.CredentialManager.create(context) }
                         BlikWordmark(
-                            onTripleTap = { viewModel.triggerPanicTripleTap(onPanicWiped) },
+                            onTripleTap = { viewModel.triggerPanicTripleTap(cm, onPanicWiped) },
                             modifier = Modifier.testTag("blik_wordmark_panic"),
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -1,13 +1,29 @@
 package app.blik.feature.auth
 
+import android.content.Context
+import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import app.blik.core.data.AuthRepository
+import app.blik.core.data.BlikBidUtils
 import app.blik.core.data.BlikPreferencesStore
 import app.blik.core.ui.components.BlikLanguage
-import com.google.i18n.phonenumbers.PhoneNumberUtil
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,83 +32,71 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import java.util.Locale
 
 enum class OnboardingStep {
     LANGUAGE,
-    PHONE,
-    OTP,
+    GOOGLE_SIGN_IN,
     PROFILE,
     BID,
 }
 
-data class CountryEntry(
-    val iso: String,
-    val name: String,
-    val dialCode: Int,
-    val flag: String,
-)
-
 data class AuthUiState(
     val step: OnboardingStep = OnboardingStep.LANGUAGE,
     val selectedLanguage: BlikLanguage = BlikLanguage.fromCode(Locale.getDefault().language),
-    val selectedCountry: CountryEntry = defaultRuCountry(),
-    val phoneDigits: String = "",
-    val formattedPhone: String = "",
-    val isPhoneValid: Boolean = false,
-    val otpDigits: String = "",
-    val otpErrorShakeTrigger: Int = 0,
-    val otpErrorMessage: String? = null,
-    val resendSecondsLeft: Int = 30,
+    val authErrorMessage: String? = null,
+    val signedInEmail: String? = null,
     val nickname: String = "",
     val avatarUri: String? = null,
     val bidHandle: String = "",
     val bidChecking: Boolean = false,
     val bidAvailable: Boolean? = null,
     val isLoading: Boolean = false,
-    val smsPreviewCode: String? = null,
-    val smsSentViaRemote: Boolean = false,
 )
-
-private fun defaultRuCountry(): CountryEntry = CountryEntry("RU", "Russia", 7, "🇷🇺")
 
 class AuthViewModel(
     private val authRepository: AuthRepository,
     private val prefsStore: BlikPreferencesStore,
+    private val firebaseAuth: FirebaseAuth = Firebase.auth,
 ) : ViewModel() {
 
-    private val phoneUtil = PhoneNumberUtil.getInstance()
     private val _uiState = MutableStateFlow(AuthUiState())
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
-    val countries: List<CountryEntry> by lazy { buildCountryList() }
-
-    val autofillCodes = authRepository.autofillCodes
-
-    private var resendJob: Job? = null
     private var bidCheckJob: Job? = null
+    private var autoSignInTried = false
 
     init {
         viewModelScope.launch {
             val prefs = prefsStore.preferences.first()
-            _uiState.update {
-                it.copy(
-                    selectedLanguage = prefs.language,
-                    step = if (prefs.languageSelected) OnboardingStep.PHONE else OnboardingStep.LANGUAGE,
-                )
-            }
-        }
-        viewModelScope.launch {
-            authRepository.smsDeliveryEvents.collect { event ->
-                if (event != null) {
-                    _uiState.update {
-                        it.copy(
-                            smsPreviewCode = event.code,
-                            smsSentViaRemote = event.viaRemoteServer,
-                        )
-                    }
+            val currentUser = firebaseAuth.currentUser
+            if (currentUser != null) {
+                prefillFromFirebaseUser(currentUser.displayName, currentUser.email, currentUser.photoUrl?.toString())
+                _uiState.update {
+                    it.copy(
+                        selectedLanguage = prefs.language,
+                        step = OnboardingStep.PROFILE,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        selectedLanguage = prefs.language,
+                        step = if (prefs.languageSelected) OnboardingStep.GOOGLE_SIGN_IN else OnboardingStep.LANGUAGE,
+                    )
                 }
             }
+        }
+    }
+
+    private fun prefillFromFirebaseUser(displayName: String?, email: String?, photoUrl: String?) {
+        _uiState.update { state ->
+            state.copy(
+                signedInEmail = email,
+                nickname = state.nickname.ifBlank { displayName.orEmpty().trim().take(32) },
+                avatarUri = state.avatarUri ?: photoUrl,
+            )
         }
     }
 
@@ -105,101 +109,118 @@ class AuthViewModel(
     }
 
     fun confirmLanguage() {
-        _uiState.update { it.copy(step = OnboardingStep.PHONE) }
-    }
-
-    fun selectCountry(country: CountryEntry) {
-        _uiState.update { it.copy(selectedCountry = country) }
-        onPhoneChanged(_uiState.value.phoneDigits)
-    }
-
-    fun onPhoneChanged(rawInput: String) {
-        val digits = rawInput.filter { it.isDigit() }.take(15)
-        val country = _uiState.value.selectedCountry
-        val e164 = "+${country.dialCode}$digits"
-        val valid = runCatching {
-            val parsed = phoneUtil.parse(e164, country.iso)
-            phoneUtil.isValidNumber(parsed)
-        }.getOrDefault(false)
-
-        val formatted = runCatching {
-            val formatter = phoneUtil.getAsYouTypeFormatter(country.iso)
-            var out = ""
-            "+${country.dialCode}$digits".forEach { ch -> out = formatter.inputDigit(ch) }
-            out
-        }.getOrDefault(e164)
-
+        val currentUser = firebaseAuth.currentUser
         _uiState.update {
-            it.copy(
-                phoneDigits = digits,
-                formattedPhone = formatted,
-                isPhoneValid = valid,
-            )
+            it.copy(step = if (currentUser != null) OnboardingStep.PROFILE else OnboardingStep.GOOGLE_SIGN_IN)
         }
     }
 
-    fun submitPhone() {
-        val state = _uiState.value
-        if (!state.isPhoneValid || state.isLoading) return
-        val fullE164 = "+${state.selectedCountry.dialCode}${state.phoneDigits}"
-        _uiState.update { it.copy(isLoading = true, otpErrorMessage = null) }
+    fun attemptAutoSignIn(
+        activityContext: Context,
+        webClientId: String,
+        onExistingProfileFound: () -> Unit,
+    ) {
+        if (autoSignInTried || webClientId.isBlank() || firebaseAuth.currentUser != null) return
+        autoSignInTried = true
         viewModelScope.launch {
-            authRepository.requestOtp(fullE164)
-                .onSuccess { retryAfter ->
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            step = OnboardingStep.OTP,
-                            otpDigits = "",
-                            resendSecondsLeft = retryAfter,
-                        )
-                    }
-                    startResendCountdown()
-                }
-                .onFailure { err ->
-                    _uiState.update { it.copy(isLoading = false, otpErrorMessage = err.message) }
-                }
-        }
-    }
-
-    fun resendOtp() {
-        if (_uiState.value.resendSecondsLeft > 0) return
-        val fullE164 = "+${_uiState.value.selectedCountry.dialCode}${_uiState.value.phoneDigits}"
-        viewModelScope.launch {
-            authRepository.requestOtp(fullE164)
-            _uiState.update { it.copy(resendSecondsLeft = 30, otpErrorMessage = null) }
-            startResendCountdown()
-        }
-    }
-
-    private fun startResendCountdown() {
-        resendJob?.cancel()
-        resendJob = viewModelScope.launch {
-            while (_uiState.value.resendSecondsLeft > 0) {
-                delay(1000L)
-                _uiState.update { it.copy(resendSecondsLeft = maxOf(0, it.resendSecondsLeft - 1)) }
+            try {
+                val credentialManager = CredentialManager.create(activityContext)
+                val googleIdOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(true)
+                    .setServerClientId(webClientId)
+                    .setAutoSelectEnabled(true)
+                    .build()
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(googleIdOption)
+                    .build()
+                val result = credentialManager.getCredential(activityContext, request)
+                handleGoogleCredentialResult(result.credential, onExistingProfileFound)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: NoCredentialException) {
+                Log.d("Auth", "No authorized credential for silent auto-sign-in")
+            } catch (_: GetCredentialCancellationException) {
+                Log.w("Auth", "Silent auto-sign-in cancelled")
+            } catch (e: GetCredentialException) {
+                Log.d("Auth", "Silent auto-sign-in skipped: ${e.message}")
+            } catch (e: Exception) {
+                Log.w("Auth", "Silent auto-sign-in failed", e)
             }
         }
     }
 
-    fun onOtpChanged(input: String, onLoggedInExistingUser: () -> Unit) {
-        val digits = input.filter { it.isDigit() }.take(6)
-        _uiState.update { it.copy(otpDigits = digits, otpErrorMessage = null) }
-        if (digits.length == 6) {
-            verifyOtp(digits, onLoggedInExistingUser)
+    fun signInWithGoogle(
+        activityContext: Context,
+        webClientId: String,
+        onExistingProfileFound: () -> Unit,
+    ) {
+        if (_uiState.value.isLoading) return
+        if (webClientId.isBlank()) {
+            _uiState.update { it.copy(authErrorMessage = "Missing Google OAuth client configuration.") }
+            return
+        }
+        _uiState.update { it.copy(isLoading = true, authErrorMessage = null) }
+        viewModelScope.launch {
+            try {
+                val credentialManager = CredentialManager.create(activityContext)
+                val signInOption = GetSignInWithGoogleOption.Builder(webClientId).build()
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(signInOption)
+                    .build()
+                val result = credentialManager.getCredential(activityContext, request)
+                handleGoogleCredentialResult(result.credential, onExistingProfileFound)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: GetCredentialCancellationException) {
+                Log.w("Auth", "Google sign-in cancelled by user")
+                _uiState.update { it.copy(isLoading = false) }
+            } catch (e: GetCredentialException) {
+                Log.e("Auth", "Google sign-in credential error", e)
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        authErrorMessage = e.errorMessage?.toString() ?: "Google sign-in failed. Please try again.",
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e("Auth", "Google sign-in failed", e)
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        authErrorMessage = e.localizedMessage ?: "Sign-in failed. Please try again.",
+                    )
+                }
+            }
         }
     }
 
-    private fun verifyOtp(code: String, onLoggedInExistingUser: () -> Unit) {
-        val state = _uiState.value
-        val fullE164 = "+${state.selectedCountry.dialCode}${state.phoneDigits}"
-        _uiState.update { it.copy(isLoading = true) }
-        viewModelScope.launch {
-            authRepository.verifyOtp(fullE164, code)
-                .onSuccess { exists ->
-                    _uiState.update { it.copy(isLoading = false) }
-                    if (exists) {
-                        onLoggedInExistingUser()
+    private suspend fun handleGoogleCredentialResult(
+        credential: androidx.credentials.Credential,
+        onExistingProfileFound: () -> Unit,
+    ) {
+        if (credential is CustomCredential &&
+            credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+        ) {
+            val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
+            val firebaseCred = GoogleAuthProvider.getCredential(googleCred.idToken, null)
+            val authResult = firebaseAuth.signInWithCredential(firebaseCred).await()
+            val user = authResult.user
+            if (user == null) {
+                _uiState.update { it.copy(isLoading = false, authErrorMessage = "Authentication failed.") }
+                return
+            }
+
+            prefillFromFirebaseUser(
+                displayName = user.displayName ?: googleCred.displayName,
+                email = user.email ?: googleCred.id,
+                photoUrl = user.photoUrl?.toString() ?: googleCred.profilePictureUri?.toString(),
+            )
+
+            authRepository.syncOrCheckRemoteProfile(user.uid)
+                .onSuccess { existingProfile ->
+                    _uiState.update { it.copy(isLoading = false, authErrorMessage = null) }
+                    if (existingProfile != null) {
+                        onExistingProfileFound()
                     } else {
                         _uiState.update { it.copy(step = OnboardingStep.PROFILE) }
                     }
@@ -208,17 +229,19 @@ class AuthViewModel(
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            otpDigits = "",
-                            otpErrorShakeTrigger = it.otpErrorShakeTrigger + 1,
-                            otpErrorMessage = err.message ?: "Invalid code. Please try again.",
+                            authErrorMessage = err.localizedMessage ?: "Could not load your Blik profile.",
                         )
                     }
                 }
+        } else {
+            _uiState.update {
+                it.copy(isLoading = false, authErrorMessage = "Unsupported credential type returned.")
+            }
         }
     }
 
     fun onNicknameChanged(value: String) {
-        _uiState.update { it.copy(nickname = value.take(32)) }
+        _uiState.update { it.copy(nickname = value.take(32), authErrorMessage = null) }
     }
 
     fun onAvatarPicked(uriString: String?) {
@@ -227,23 +250,25 @@ class AuthViewModel(
 
     fun proceedToBidStep() {
         if (_uiState.value.nickname.trim().length >= 2) {
-            _uiState.update { it.copy(step = OnboardingStep.BID) }
+            _uiState.update { it.copy(step = OnboardingStep.BID, authErrorMessage = null) }
         }
     }
 
     fun onBidChanged(raw: String) {
-        val filtered = raw.lowercase().filter { it in 'a'..'z' || it in '0'..'9' || it == '_' }.take(20)
+        val filtered = BlikBidUtils.normalizeHandleOnly(raw)
+        val syntaxValid = BlikBidUtils.isValidHandleOnly(filtered)
         _uiState.update {
             it.copy(
                 bidHandle = filtered,
-                bidChecking = filtered.length >= 4,
-                bidAvailable = null,
+                bidChecking = syntaxValid,
+                bidAvailable = if (!syntaxValid && filtered.length >= 4) false else null,
+                authErrorMessage = null,
             )
         }
         bidCheckJob?.cancel()
-        if (filtered.length < 4) return
+        if (!syntaxValid) return
         bidCheckJob = viewModelScope.launch {
-            delay(400L)
+            delay(350L)
             val available = authRepository.checkBidAvailable(filtered)
             _uiState.update { it.copy(bidChecking = false, bidAvailable = available) }
         }
@@ -252,19 +277,23 @@ class AuthViewModel(
     fun completeRegistration(onDone: () -> Unit) {
         val state = _uiState.value
         if (state.bidAvailable != true || state.isLoading) return
-        val fullE164 = "+${state.selectedCountry.dialCode}${state.phoneDigits}"
-        _uiState.update { it.copy(isLoading = true) }
+        _uiState.update { it.copy(isLoading = true, authErrorMessage = null) }
         viewModelScope.launch {
-            authRepository.completeRegistration(
-                phone = fullE164,
+            authRepository.claimProfileAndBid(
                 nickname = state.nickname,
                 rawHandle = state.bidHandle,
+                email = state.signedInEmail ?: firebaseAuth.currentUser?.email,
                 avatarUrl = state.avatarUri,
             ).onSuccess {
                 _uiState.update { it.copy(isLoading = false) }
                 onDone()
-            }.onFailure {
-                _uiState.update { it.copy(isLoading = false) }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        authErrorMessage = err.localizedMessage ?: "Could not create profile.",
+                    )
+                }
             }
         }
     }
@@ -272,43 +301,15 @@ class AuthViewModel(
     fun goBackStep() {
         _uiState.update { state ->
             when (state.step) {
-                OnboardingStep.PHONE -> state.copy(step = OnboardingStep.LANGUAGE)
-                OnboardingStep.OTP -> state.copy(step = OnboardingStep.PHONE, otpDigits = "")
-                OnboardingStep.PROFILE -> state.copy(step = OnboardingStep.OTP)
-                OnboardingStep.BID -> state.copy(step = OnboardingStep.PROFILE)
+                OnboardingStep.GOOGLE_SIGN_IN -> state.copy(step = OnboardingStep.LANGUAGE, authErrorMessage = null)
+                OnboardingStep.PROFILE -> if (firebaseAuth.currentUser == null) {
+                    state.copy(step = OnboardingStep.GOOGLE_SIGN_IN, authErrorMessage = null)
+                } else {
+                    state
+                }
+                OnboardingStep.BID -> state.copy(step = OnboardingStep.PROFILE, authErrorMessage = null)
                 OnboardingStep.LANGUAGE -> state
             }
         }
-    }
-
-    private fun buildCountryList(): List<CountryEntry> {
-        val list = Locale.getISOCountries().mapNotNull { iso ->
-            val dial = phoneUtil.getCountryCodeForRegion(iso)
-            if (dial <= 0) return@mapNotNull null
-            val name = Locale("", iso).getDisplayCountry(Locale.ENGLISH)
-            CountryEntry(
-                iso = iso,
-                name = name,
-                dialCode = dial,
-                flag = isoToFlag(iso),
-            )
-        }.sortedWith(
-            compareBy<CountryEntry> {
-                when (it.iso) {
-                    "RU" -> 0
-                    "KZ" -> 1
-                    "US" -> 2
-                    else -> 3
-                }
-            }.thenBy { it.name },
-        )
-        return list
-    }
-
-    private fun isoToFlag(iso: String): String {
-        if (iso.length != 2) return "🌐"
-        val first = Character.codePointAt(iso.uppercase(), 0) - 0x41 + 0x1F1E6
-        val second = Character.codePointAt(iso.uppercase(), 1) - 0x41 + 0x1F1E6
-        return String(Character.toChars(first)) + String(Character.toChars(second))
     }
 }

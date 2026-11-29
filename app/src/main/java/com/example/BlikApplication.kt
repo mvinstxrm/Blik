@@ -15,15 +15,15 @@ class BlikApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        val container = BlikAppContainer.get(this)
+        val container = BlikAppContainer.init(
+            context = this,
+            firestoreDatabaseId = getString(R.string.firestore_database_id),
+        )
         DisappearingMessageWorker.schedule(this)
 
         appScope.launch {
             val prefs = container.preferencesStore.preferences.first()
             SettingsViewModel.applyLauncherIconAlias(this@BlikApplication, prefs.iconVariant)
-            if (prefs.isLoggedIn) {
-                container.webSocketClient.connect()
-            }
         }
     }
 }

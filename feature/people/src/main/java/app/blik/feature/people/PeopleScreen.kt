@@ -89,6 +89,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.HowToReg
+import app.blik.core.data.BlikBidUtils
+import app.blik.core.data.FirestoreBidEntry
+import app.blik.core.data.FirestoreCallSignal
+import app.blik.core.data.FirestoreFriendRequest
 import app.blik.core.data.BlikPreferencesStore
 import app.blik.core.data.BlikUserPreferences
 import app.blik.core.data.CallHistoryEntity
@@ -118,6 +127,14 @@ enum class PeopleSubTab {
     CALLS,
 }
 
+sealed interface BidLookupState {
+    data object Idle : BidLookupState
+    data object Loading : BidLookupState
+    data class Found(val entry: FirestoreBidEntry) : BidLookupState
+    data object NotFound : BidLookupState
+    data class Error(val message: String) : BidLookupState
+}
+
 data class StartedCallRef(
     val chatId: String,
     val callId: String,
@@ -137,6 +154,15 @@ class PeopleViewModel(
 
     private val _isSyncingContacts = MutableStateFlow(false)
     val isSyncingContacts: StateFlow<Boolean> = _isSyncingContacts.asStateFlow()
+
+    private val _remoteBidLookup = MutableStateFlow<BidLookupState>(BidLookupState.Idle)
+    val remoteBidLookup: StateFlow<BidLookupState> = _remoteBidLookup.asStateFlow()
+
+    private val _dialogLookupState = MutableStateFlow<BidLookupState>(BidLookupState.Idle)
+    val dialogLookupState: StateFlow<BidLookupState> = _dialogLookupState.asStateFlow()
+
+    val friendRequests: StateFlow<List<FirestoreFriendRequest>> = peopleRepository.friendRequests
+    val incomingCalls: StateFlow<List<FirestoreCallSignal>> = peopleRepository.incomingCalls
 
     val contacts: StateFlow<List<ContactEntity>> = combine(
         peopleRepository.observeContacts(),
@@ -169,15 +195,113 @@ class PeopleViewModel(
     )
 
     private var searchJob: Job? = null
+    private var dialogSearchJob: Job? = null
 
     fun onQueryChanged(value: String) {
         _query.value = value
         searchJob?.cancel()
-        if (value.trim().length >= 2) {
-            searchJob = viewModelScope.launch {
-                delay(350L)
-                peopleRepository.searchRemoteAndSync(value.trim())
-            }
+        val handleOnly = BlikBidUtils.normalizeHandleOnly(value)
+        if (!BlikBidUtils.isValidHandleOnly(handleOnly)) {
+            _remoteBidLookup.value = BidLookupState.Idle
+            return
+        }
+        _remoteBidLookup.value = BidLookupState.Loading
+        searchJob = viewModelScope.launch {
+            delay(350L)
+            peopleRepository.lookupUserByBid(handleOnly)
+                .onSuccess { entry ->
+                    _remoteBidLookup.value = if (entry != null) BidLookupState.Found(entry) else BidLookupState.NotFound
+                }
+                .onFailure { err ->
+                    _remoteBidLookup.value = BidLookupState.Error(err.localizedMessage ?: "Lookup failed")
+                }
+        }
+    }
+
+    fun lookupBidInDialog(rawQuery: String) {
+        dialogSearchJob?.cancel()
+        val handleOnly = BlikBidUtils.normalizeHandleOnly(rawQuery)
+        if (!BlikBidUtils.isValidHandleOnly(handleOnly)) {
+            _dialogLookupState.value = BidLookupState.Idle
+            return
+        }
+        _dialogLookupState.value = BidLookupState.Loading
+        dialogSearchJob = viewModelScope.launch {
+            delay(250L)
+            peopleRepository.lookupUserByBid(handleOnly)
+                .onSuccess { entry ->
+                    _dialogLookupState.value = if (entry != null) BidLookupState.Found(entry) else BidLookupState.NotFound
+                }
+                .onFailure { err ->
+                    _dialogLookupState.value = BidLookupState.Error(err.localizedMessage ?: "Lookup failed")
+                }
+        }
+    }
+
+    fun resetDialogLookup() {
+        dialogSearchJob?.cancel()
+        _dialogLookupState.value = BidLookupState.Idle
+    }
+
+    fun sendFriendRequest(target: FirestoreBidEntry, onResult: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            val res = peopleRepository.sendFriendRequest(target)
+            onResult(res)
+        }
+    }
+
+    fun respondToFriendRequest(
+        request: FirestoreFriendRequest,
+        accept: Boolean,
+        onAcceptedChat: ((String) -> Unit)? = null,
+    ) {
+        viewModelScope.launch {
+            peopleRepository.respondToFriendRequest(request, accept)
+                .onSuccess { chatId ->
+                    if (accept && !chatId.isNullOrBlank()) {
+                        onAcceptedChat?.invoke(chatId)
+                    }
+                }
+        }
+    }
+
+    fun cancelOrRemoveFriend(requestId: String) {
+        viewModelScope.launch {
+            peopleRepository.cancelOrRemoveFriend(requestId)
+        }
+    }
+
+    suspend fun messageFoundUser(entry: FirestoreBidEntry, nicknameOverride: String = ""): String {
+        val contact = peopleRepository.saveFoundUserAsContact(entry, nicknameOverride)
+        return chatRepository.openOrCreateChat(contact)
+    }
+
+    fun addOrRequestByScannedBid(
+        rawHandle: String,
+        onError: (String) -> Unit,
+        onReadyChat: (String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            peopleRepository.addContactByBid(rawHandle, "")
+                .onSuccess { contact ->
+                    val chatId = chatRepository.openOrCreateChat(contact)
+                    onReadyChat(chatId)
+                }
+                .onFailure { err ->
+                    onError(err.localizedMessage ?: "User not found")
+                }
+        }
+    }
+
+    fun answerIncomingCall(signal: FirestoreCallSignal) {
+        viewModelScope.launch {
+            peopleRepository.updateCallSignalStatus(signal.id, "accepted", 0)
+        }
+    }
+
+    fun declineIncomingCall(signal: FirestoreCallSignal) {
+        viewModelScope.launch {
+            peopleRepository.updateCallSignalStatus(signal.id, "declined", 0)
         }
     }
 
@@ -188,14 +312,6 @@ class PeopleViewModel(
             val count = runCatching { peopleRepository.syncDeviceContacts(context) }.getOrDefault(0)
             _isSyncingContacts.value = false
             onComplete?.invoke(count)
-        }
-    }
-
-    fun addContactByBid(rawHandle: String, nickname: String, onAdded: (ContactEntity) -> Unit) {
-        if (rawHandle.isBlank()) return
-        viewModelScope.launch {
-            val created = peopleRepository.addContactByBid(rawHandle, nickname)
-            onAdded(created)
         }
     }
 
@@ -326,11 +442,18 @@ fun PeopleScreen(
     val callHistory by viewModel.callHistory.collectAsStateWithLifecycle()
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncingContacts.collectAsStateWithLifecycle()
+    val friendRequests by viewModel.friendRequests.collectAsStateWithLifecycle()
+    val remoteLookup by viewModel.remoteBidLookup.collectAsStateWithLifecycle()
+    val dialogLookup by viewModel.dialogLookupState.collectAsStateWithLifecycle()
 
     var subTab by remember { mutableStateOf(PeopleSubTab.CONTACTS) }
     var previewContact by remember { mutableStateOf<ContactEntity?>(null) }
     var showAddBidDialog by remember { mutableStateOf(false) }
     var showQrScanner by remember { mutableStateOf(false) }
+
+    val pendingRequests = remember(friendRequests, prefs.userId) {
+        friendRequests.filter { it.status == "pending" }
+    }
 
     var hasContactsPermission by remember {
         mutableStateOf(
@@ -498,7 +621,137 @@ fun PeopleScreen(
             )
         }
 
+        if (prefs.userBid.isNotBlank()) {
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("people_my_bid_banner")
+                        .blikSpringClickable {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("bID", prefs.userBid))
+                            Toast.makeText(context, context.getString(R.string.profile_copied), Toast.LENGTH_SHORT).show()
+                        },
+                    shape = RoundedCornerShape(BlikRadius.md),
+                    color = BlikPalette.TurquoisePrimary.copy(alpha = 0.12f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.people_your_bid_label, prefs.userBid),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = BlikPalette.TurquoisePrimary,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = stringResource(R.string.profile_copied),
+                            tint = BlikPalette.TurquoisePrimary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        }
+
         if (subTab == PeopleSubTab.CONTACTS) {
+            when (val lookup = remoteLookup) {
+                is BidLookupState.Loading -> {
+                    item {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(BlikRadius.md),
+                            color = MaterialTheme.colorScheme.surface,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = BlikPalette.TurquoisePrimary,
+                                    strokeWidth = 2.dp,
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text("Searching Blik directory…", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                is BidLookupState.Found -> {
+                    if (lookup.entry.userId != prefs.userId) {
+                        item {
+                            RemoteBidSearchResultCard(
+                                entry = lookup.entry,
+                                onSendRequest = {
+                                    viewModel.sendFriendRequest(lookup.entry) { res ->
+                                        res.onSuccess { status ->
+                                            val msg = when (status) {
+                                                "already_friends" -> context.getString(R.string.people_request_accepted)
+                                                else -> context.getString(R.string.people_request_sent)
+                                            }
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }.onFailure { err ->
+                                            Toast.makeText(context, err.localizedMessage ?: "Error", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                onMessage = {
+                                    scope.launch {
+                                        val chatId = viewModel.messageFoundUser(lookup.entry)
+                                        onOpenChat(chatId)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+                is BidLookupState.NotFound -> {
+                    item {
+                        Text(
+                            text = stringResource(R.string.people_user_not_found),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
+                }
+                else -> Unit
+            }
+
+            if (pendingRequests.isNotEmpty() && query.isBlank()) {
+                item {
+                    Text(
+                        text = "${stringResource(R.string.people_friend_requests)} (${pendingRequests.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+                items(pendingRequests, key = { "req_${it.id}" }) { req ->
+                    val isIncoming = req.toUid == prefs.userId
+                    FriendRequestRowCard(
+                        request = req,
+                        isIncoming = isIncoming,
+                        onAccept = {
+                            viewModel.respondToFriendRequest(req, accept = true) { chatId ->
+                                Toast.makeText(context, context.getString(R.string.people_request_accepted), Toast.LENGTH_SHORT).show()
+                                onOpenChat(chatId)
+                            }
+                        },
+                        onDeclineOrCancel = {
+                            if (isIncoming) {
+                                viewModel.respondToFriendRequest(req, accept = false)
+                            } else {
+                                viewModel.cancelOrRemoveFriend(req.id)
+                            }
+                        },
+                    )
+                }
+            }
+
             // Permission prompt card if READ_CONTACTS is not granted yet
             if (!hasContactsPermission) {
                 item {
@@ -951,14 +1204,30 @@ fun PeopleScreen(
 
     if (showAddBidDialog) {
         AddContactByBidDialog(
-            onDismiss = { showAddBidDialog = false },
-            onAddAndOpen = { handle, nickname ->
-                viewModel.addContactByBid(handle, nickname) { created ->
-                    showAddBidDialog = false
-                    scope.launch {
-                        val chatId = viewModel.openChatWith(created)
-                        onOpenChat(chatId)
+            myUid = prefs.userId,
+            lookupState = dialogLookup,
+            onQueryBid = viewModel::lookupBidInDialog,
+            onDismiss = {
+                viewModel.resetDialogLookup()
+                showAddBidDialog = false
+            },
+            onSendFriendRequest = { found ->
+                viewModel.sendFriendRequest(found) { res ->
+                    res.onSuccess {
+                        Toast.makeText(context, context.getString(R.string.people_request_sent), Toast.LENGTH_SHORT).show()
+                        viewModel.resetDialogLookup()
+                        showAddBidDialog = false
+                    }.onFailure { err ->
+                        Toast.makeText(context, err.localizedMessage ?: "Failed", Toast.LENGTH_SHORT).show()
                     }
+                }
+            },
+            onMessageFound = { found, nicknameOverride ->
+                scope.launch {
+                    val chatId = viewModel.messageFoundUser(found, nicknameOverride)
+                    viewModel.resetDialogLookup()
+                    showAddBidDialog = false
+                    onOpenChat(chatId)
                 }
             },
         )
@@ -968,12 +1237,11 @@ fun PeopleScreen(
         QrScannerSheet(
             onScannedBid = { scannedBid ->
                 showQrScanner = false
-                viewModel.addContactByBid(scannedBid, "") { created ->
-                    scope.launch {
-                        val chatId = viewModel.openChatWith(created)
-                        onOpenChat(chatId)
-                    }
-                }
+                viewModel.addOrRequestByScannedBid(
+                    rawHandle = scannedBid,
+                    onError = { msg -> Toast.makeText(context, msg, Toast.LENGTH_SHORT).show() },
+                    onReadyChat = { chatId -> onOpenChat(chatId) },
+                )
             },
             onDismiss = { showQrScanner = false },
         )
@@ -1212,12 +1480,175 @@ private fun CallHistoryRowCard(
 }
 
 @Composable
+private fun RemoteBidSearchResultCard(
+    entry: FirestoreBidEntry,
+    onSendRequest: () -> Unit,
+    onMessage: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("remote_bid_result_card"),
+        shape = RoundedCornerShape(BlikRadius.lg),
+        color = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, BlikPalette.TurquoisePrimary.copy(alpha = 0.45f)),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BlikAvatar(
+                    name = entry.nickname,
+                    avatarUrl = entry.avatarUrl,
+                    size = 46.dp,
+                    isOnline = entry.online,
+                    isVerified = true,
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.nickname,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = entry.bID,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BlikPalette.TurquoisePrimary,
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onSendRequest,
+                    modifier = Modifier.weight(1f).height(44.dp).testTag("send_friend_request_btn"),
+                    shape = RoundedCornerShape(BlikRadius.md),
+                ) {
+                    Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.people_send_request), maxLines = 1)
+                }
+                Button(
+                    onClick = onMessage,
+                    modifier = Modifier.weight(1f).height(44.dp).testTag("message_found_user_btn"),
+                    shape = RoundedCornerShape(BlikRadius.md),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = BlikPalette.TurquoisePrimary,
+                        contentColor = Color.Black,
+                    ),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.people_message), maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FriendRequestRowCard(
+    request: FirestoreFriendRequest,
+    isIncoming: Boolean,
+    onAccept: () -> Unit,
+    onDeclineOrCancel: () -> Unit,
+) {
+    val peerName = if (isIncoming) request.fromNickname else request.toNickname
+    val peerBid = if (isIncoming) request.fromBid else request.toBid
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("friend_request_card_${request.id}"),
+        shape = RoundedCornerShape(BlikRadius.md),
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(
+            1.dp,
+            if (isIncoming) BlikPalette.TurquoisePrimary.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline,
+        ),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BlikAvatar(name = peerName, avatarUrl = null, size = 44.dp, isVerified = true)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = peerName,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "$peerBid • " + if (isIncoming) {
+                            stringResource(R.string.people_incoming_request)
+                        } else {
+                            stringResource(R.string.people_outgoing_request)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isIncoming) BlikPalette.TurquoisePrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (isIncoming) {
+                    Button(
+                        onClick = onAccept,
+                        modifier = Modifier.weight(1f).height(42.dp).testTag("accept_friend_request_btn"),
+                        shape = RoundedCornerShape(BlikRadius.md),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BlikPalette.TurquoisePrimary,
+                            contentColor = Color.Black,
+                        ),
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.people_accept))
+                    }
+                    OutlinedButton(
+                        onClick = onDeclineOrCancel,
+                        modifier = Modifier.weight(1f).height(42.dp).testTag("decline_friend_request_btn"),
+                        shape = RoundedCornerShape(BlikRadius.md),
+                    ) {
+                        Text(stringResource(R.string.people_decline), color = BlikPalette.DangerRed)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onDeclineOrCancel,
+                        modifier = Modifier.fillMaxWidth().height(42.dp).testTag("cancel_friend_request_btn"),
+                        shape = RoundedCornerShape(BlikRadius.md),
+                    ) {
+                        Text(stringResource(R.string.people_cancel_request))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AddContactByBidDialog(
+    myUid: String,
+    lookupState: BidLookupState,
+    onQueryBid: (String) -> Unit,
     onDismiss: () -> Unit,
-    onAddAndOpen: (handle: String, nickname: String) -> Unit,
+    onSendFriendRequest: (FirestoreBidEntry) -> Unit,
+    onMessageFound: (FirestoreBidEntry, nicknameOverride: String) -> Unit,
 ) {
     var handle by remember { mutableStateOf("") }
     var nickname by remember { mutableStateOf("") }
+
+    val foundEntry = (lookupState as? BidLookupState.Found)?.entry?.takeIf { it.userId != myUid }
+    val isSelf = (lookupState as? BidLookupState.Found)?.entry?.userId == myUid
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1233,32 +1664,98 @@ private fun AddContactByBidDialog(
                 )
                 OutlinedTextField(
                     value = handle,
-                    onValueChange = { handle = it },
+                    onValueChange = {
+                        handle = it
+                        onQueryBid(it)
+                    },
                     label = { Text("bID (e.g. bID_alex)") },
                     singleLine = true,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth().testTag("add_bid_input"),
                 )
-                OutlinedTextField(
-                    value = nickname,
-                    onValueChange = { nickname = it },
-                    label = { Text("Name (optional)") },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+
+                when (lookupState) {
+                    is BidLookupState.Loading -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = BlikPalette.TurquoisePrimary,
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Searching...", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    is BidLookupState.NotFound -> {
+                        Text(
+                            text = stringResource(R.string.people_user_not_found),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BlikPalette.DangerRed,
+                        )
+                    }
+                    is BidLookupState.Error -> {
+                        Text(
+                            text = lookupState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BlikPalette.DangerRed,
+                        )
+                    }
+                    is BidLookupState.Found -> {
+                        if (isSelf) {
+                            Text(
+                                text = "That's your own bID",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (foundEntry != null) {
+                            Surface(
+                                shape = RoundedCornerShape(BlikRadius.md),
+                                color = BlikPalette.TurquoisePrimary.copy(alpha = 0.14f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    BlikAvatar(name = foundEntry.nickname, avatarUrl = foundEntry.avatarUrl, size = 38.dp, isVerified = true)
+                                    Spacer(Modifier.width(10.dp))
+                                    Column {
+                                        Text(foundEntry.nickname, style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold))
+                                        Text(foundEntry.bID, style = MaterialTheme.typography.bodySmall, color = BlikPalette.TurquoisePrimary)
+                                    }
+                                }
+                            }
+                            OutlinedTextField(
+                                value = nickname,
+                                onValueChange = { nickname = it },
+                                label = { Text("Custom name (optional)") },
+                                singleLine = true,
+                                colors = fieldColors,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                    BidLookupState.Idle -> Unit
+                }
             }
         },
         confirmButton = {
-            Button(
-                enabled = handle.trim().removePrefix("bID_").length >= 3,
-                onClick = { onAddAndOpen(handle, nickname) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = BlikPalette.TurquoisePrimary,
-                    contentColor = Color.Black,
-                ),
-            ) {
-                Text(stringResource(R.string.people_message))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    enabled = foundEntry != null,
+                    onClick = { foundEntry?.let(onSendFriendRequest) },
+                ) {
+                    Text(stringResource(R.string.people_send_request))
+                }
+                Button(
+                    enabled = foundEntry != null,
+                    onClick = { foundEntry?.let { onMessageFound(it, nickname) } },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = BlikPalette.TurquoisePrimary,
+                        contentColor = Color.Black,
+                    ),
+                ) {
+                    Text(stringResource(R.string.people_message))
+                }
             }
         },
         dismissButton = {

@@ -45,6 +45,15 @@
 -dontwarn org.webrtc.**
 -keep class org.webrtc.** { *; }
 
+# Firebase Firestore, Auth & Credential Manager
+-keepattributes *Annotation*
+-keep @androidx.annotation.Keep class * { *; }
+-keepclassmembers class * {
+    @com.google.firebase.firestore.* <fields>;
+}
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+
 # Strip debug Logcat in release builds
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);

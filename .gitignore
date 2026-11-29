@@ -22,4 +22,6 @@ secrets.*
 *.log
 debug.keystore
 release-artifacts/
+*-debug.log
+
 

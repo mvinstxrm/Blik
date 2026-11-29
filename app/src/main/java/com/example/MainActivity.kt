@@ -9,6 +9,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -41,14 +42,19 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -56,8 +62,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,7 +85,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -85,6 +92,7 @@ import androidx.navigation.toRoute
 import app.blik.core.crypto.SecurityIntegrity
 import app.blik.core.data.BlikAppContainer
 import app.blik.core.data.BlikUserPreferences
+import app.blik.core.data.FirestoreCallSignal
 import app.blik.core.ui.R
 import app.blik.core.ui.components.BlikLogoMark
 import app.blik.core.ui.components.blikSpringClickable
@@ -103,9 +111,9 @@ import app.blik.feature.profile.ProfileScreen
 import app.blik.feature.profile.ProfileViewModel
 import app.blik.feature.settings.SettingsScreen
 import app.blik.feature.settings.SettingsViewModel
+import com.example.R as AppR
 import kotlinx.serialization.Serializable
 
-@Serializable object RouteOnboarding
 @Serializable object RouteMain
 @Serializable data class RouteChat(val chatId: String)
 @Serializable data class RouteCall(
@@ -137,29 +145,22 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         handleDeepLink(intent)
 
-        val container = BlikAppContainer.get(this)
+        val firestoreDatabaseId = getString(AppR.string.firestore_database_id)
+        val webClientId = getString(AppR.string.default_web_client_id)
+        val container = BlikAppContainer.init(this, firestoreDatabaseId)
 
         setContent {
             val prefsState by container.preferencesStore.preferences.collectAsStateWithLifecycle(
                 initialValue = null,
             )
+            val currentUser by container.authRepository.authState.collectAsStateWithLifecycle(
+                initialValue = container.firebaseAuth.currentUser,
+            )
 
             val loadedPrefs = prefsState
             if (loadedPrefs == null) {
                 BlikTheme {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.background),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        BlikLogoMark(
-                            size = 84.dp,
-                            containerColor = BlikPalette.TurquoisePrimary,
-                            letterColor = Color.White,
-                            showGlow = true,
-                        )
-                    }
+                    BrandedLoadingGate(statusText = null)
                 }
                 return@setContent
             }
@@ -186,19 +187,66 @@ class MainActivity : AppCompatActivity() {
                     color = MaterialTheme.colorScheme.background,
                     contentColor = MaterialTheme.colorScheme.onBackground,
                 ) {
-                    if (!unlocked && loadedPrefs.isLoggedIn) {
-                        BiometricLockGate(
-                            onRequestAuth = {
-                                promptBiometric { unlocked = true }
-                            },
+                    val signedInUser = currentUser
+                    if (signedInUser == null) {
+                        val authVm = remember {
+                            AuthViewModel(
+                                authRepository = container.authRepository,
+                                prefsStore = container.preferencesStore,
+                                firebaseAuth = container.firebaseAuth,
+                            )
+                        }
+                        OnboardingFlow(
+                            viewModel = authVm,
+                            webClientId = webClientId,
+                            onAuthenticated = { },
                         )
                     } else {
-                        BlikRootNavHost(
-                            container = container,
-                            prefs = loadedPrefs,
-                            deepLinkChatId = deepLinkChatId,
-                            onClearDeepLink = { deepLinkChatId = null },
-                        )
+                        key(signedInUser.uid) {
+                            var profileReady by remember { mutableStateOf<Boolean?>(null) }
+
+                            LaunchedEffect(signedInUser.uid) {
+                                val res = container.authRepository.syncOrCheckRemoteProfile(signedInUser.uid)
+                                profileReady = res.getOrNull() != null
+                            }
+
+                            when (profileReady) {
+                                null -> {
+                                    BrandedLoadingGate(statusText = stringResource(R.string.auth_checking_account))
+                                }
+
+                                false -> {
+                                    val authVm = remember {
+                                        AuthViewModel(
+                                            authRepository = container.authRepository,
+                                            prefsStore = container.preferencesStore,
+                                            firebaseAuth = container.firebaseAuth,
+                                        )
+                                    }
+                                    OnboardingFlow(
+                                        viewModel = authVm,
+                                        webClientId = webClientId,
+                                        onAuthenticated = { profileReady = true },
+                                    )
+                                }
+
+                                true -> {
+                                    if (!unlocked) {
+                                        BiometricLockGate(
+                                            onRequestAuth = { promptBiometric { unlocked = true } },
+                                        )
+                                    } else {
+                                        BlikAuthenticatedRoot(
+                                            uid = signedInUser.uid,
+                                            container = container,
+                                            prefs = loadedPrefs,
+                                            deepLinkChatId = deepLinkChatId,
+                                            onClearDeepLink = { deepLinkChatId = null },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -243,24 +291,58 @@ class MainActivity : AppCompatActivity() {
 }
 
 @Composable
-private fun BlikRootNavHost(
+private fun BrandedLoadingGate(statusText: String?) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            BlikLogoMark(
+                size = 84.dp,
+                containerColor = BlikPalette.TurquoisePrimary,
+                letterColor = Color.White,
+                showGlow = true,
+            )
+            if (!statusText.isNullOrBlank()) {
+                Spacer(Modifier.height(20.dp))
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
+                    color = BlikPalette.TurquoisePrimary,
+                    strokeWidth = 2.5.dp,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlikAuthenticatedRoot(
+    uid: String,
     container: BlikAppContainer,
     prefs: BlikUserPreferences,
     deepLinkChatId: String?,
     onClearDeepLink: () -> Unit,
 ) {
     val navController = rememberNavController()
-    val isLoggedIn = prefs.isLoggedIn
-    val startDestination: Any = remember { if (isLoggedIn) RouteMain else RouteOnboarding }
 
-    LaunchedEffect(isLoggedIn) {
-        if (isLoggedIn) {
-            container.authRepository.ensureWorkspaceReady()
+    DisposableEffect(uid) {
+        container.chatRepository.startCloudSync(uid)
+        container.peopleRepository.startCloudSync(uid)
+        onDispose {
+            container.chatRepository.stopCloudSync()
+            container.peopleRepository.stopCloudSync()
         }
     }
 
-    val authVm = remember { AuthViewModel(container.authRepository, container.preferencesStore) }
-    val chatsVm = remember {
+    val chatsVm = remember(uid) {
         ChatsViewModel(
             chatRepository = container.chatRepository,
             peopleRepository = container.peopleRepository,
@@ -270,10 +352,10 @@ private fun BlikRootNavHost(
             transport = container.messageTransport,
         )
     }
-    val peopleVm = remember {
+    val peopleVm = remember(uid) {
         PeopleViewModel(container.peopleRepository, container.chatRepository, container.preferencesStore)
     }
-    val settingsVm = remember {
+    val settingsVm = remember(uid) {
         SettingsViewModel(
             container.preferencesStore,
             container.settingsRepository,
@@ -281,12 +363,17 @@ private fun BlikRootNavHost(
             container.tokenStore,
         )
     }
-    val profileVm = remember {
+    val profileVm = remember(uid) {
         ProfileViewModel(container.preferencesStore, container.chatRepository, container.authRepository)
     }
 
-    LaunchedEffect(deepLinkChatId, isLoggedIn) {
-        if (deepLinkChatId != null && isLoggedIn) {
+    val incomingCalls by peopleVm.incomingCalls.collectAsStateWithLifecycle()
+    val activeRingingCall = remember(incomingCalls, uid) {
+        incomingCalls.firstOrNull { it.calleeUid == uid && it.status == "ringing" }
+    }
+
+    LaunchedEffect(deepLinkChatId) {
+        if (deepLinkChatId != null) {
             navController.navigate(RouteChat(deepLinkChatId))
             onClearDeepLink()
         }
@@ -310,22 +397,34 @@ private fun BlikRootNavHost(
             }
         }
 
-        NavHost(
-            navController = navController,
-            startDestination = startDestination,
-            modifier = Modifier.weight(1f),
-        ) {
-            composable<RouteOnboarding> {
-                OnboardingFlow(
-                    viewModel = authVm,
-                    onAuthenticated = {
-                        navController.navigate(RouteMain) {
-                            popUpTo(RouteOnboarding) { inclusive = true }
-                        }
+        AnimatedVisibility(visible = activeRingingCall != null) {
+            activeRingingCall?.let { call ->
+                IncomingCallBanner(
+                    call = call,
+                    onAnswer = {
+                        peopleVm.answerIncomingCall(call)
+                        navController.navigate(
+                            RouteCall(
+                                peerName = call.callerName,
+                                peerBid = call.callerBid,
+                                isVideo = call.video,
+                                chatId = call.chatId,
+                                callId = call.id,
+                            ),
+                        )
+                    },
+                    onDecline = {
+                        peopleVm.declineIncomingCall(call)
                     },
                 )
             }
+        }
 
+        NavHost(
+            navController = navController,
+            startDestination = RouteMain,
+            modifier = Modifier.weight(1f),
+        ) {
             composable<RouteMain> {
                 MainShell(
                     chatsVm = chatsVm,
@@ -336,11 +435,7 @@ private fun BlikRootNavHost(
                     onStartCall = { peerName, peerBid, isVideo, chatId, callId ->
                         navController.navigate(RouteCall(peerName, peerBid, isVideo, chatId, callId))
                     },
-                    onResetToOnboarding = {
-                        navController.navigate(RouteOnboarding) {
-                            popUpTo(0) { inclusive = true }
-                        }
-                    },
+                    onResetToOnboarding = { },
                 )
             }
 
@@ -383,6 +478,68 @@ private fun BlikRootNavHost(
                         navController.popBackStack()
                     },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun IncomingCallBanner(
+    call: FirestoreCallSignal,
+    onAnswer: () -> Unit,
+    onDecline: () -> Unit,
+) {
+    Surface(
+        color = BlikPalette.TurquoisePrimary,
+        contentColor = Color.Black,
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .testTag("incoming_call_banner"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = if (call.video) Icons.Rounded.Videocam else Icons.Rounded.Call,
+                contentDescription = null,
+                tint = Color.Black,
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = call.callerName,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = Color.Black,
+                )
+                Text(
+                    text = stringResource(
+                        if (call.video) R.string.call_incoming_video else R.string.call_incoming_voice,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.Black.copy(alpha = 0.78f),
+                )
+            }
+            IconButton(
+                onClick = onDecline,
+                modifier = Modifier.testTag("decline_incoming_call_btn"),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CallEnd,
+                    contentDescription = stringResource(R.string.people_decline),
+                    tint = BlikPalette.DangerRed,
+                )
+            }
+            Button(
+                onClick = onAnswer,
+                shape = RoundedCornerShape(BlikRadius.pill),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.Black, contentColor = Color.White),
+                modifier = Modifier.testTag("answer_incoming_call_btn"),
+            ) {
+                Text(stringResource(R.string.call_answer))
             }
         }
     }

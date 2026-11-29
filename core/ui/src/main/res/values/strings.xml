@@ -130,4 +130,26 @@
     <string name="profile_manage_devices">Manage devices</string>
     <string name="profile_logout">Log out</string>
     <string name="profile_status_hint">Mood / Status</string>
+
+    <!-- Google Sign-In & Cloud Messaging -->
+    <string name="auth_google_title">Sign in to Blik</string>
+    <string name="auth_google_subtitle">Sign in with Google to connect with real users by bID across devices.</string>
+    <string name="auth_google_button">Continue with Google</string>
+    <string name="auth_google_signing_in">Signing in…</string>
+    <string name="auth_checking_account">Syncing your Blik profile…</string>
+    <string name="people_friend_requests">Friend Requests</string>
+    <string name="people_incoming_request">Wants to add you</string>
+    <string name="people_outgoing_request">Request sent • Pending</string>
+    <string name="people_accept">Accept</string>
+    <string name="people_decline">Decline</string>
+    <string name="people_cancel_request">Cancel</string>
+    <string name="people_send_request">Send Request</string>
+    <string name="people_lookup_bid">Find</string>
+    <string name="people_user_not_found">No Blik user found with this bID.</string>
+    <string name="people_request_sent">Friend request sent!</string>
+    <string name="people_request_accepted">Friend request accepted</string>
+    <string name="people_your_bid_label">Your bID: %1$s</string>
+    <string name="call_incoming_voice">Incoming voice call</string>
+    <string name="call_incoming_video">Incoming video call</string>
+    <string name="call_answer">Answer</string>
 </resources>

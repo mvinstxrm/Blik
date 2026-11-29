@@ -26,6 +26,7 @@ dependencies {
   implementation(project(":core:ui"))
   implementation(project(":core:data"))
 
+  implementation(libs.androidx.credentials)
   implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.camera.camera2)

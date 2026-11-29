@@ -1,0 +1,366 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBidHandle(handle) {
+      return handle is string && handle.size() >= 4 && handle.size() <= 20 && handle.matches('^[a-z0-9_]+$');
+    }
+
+    function isValidPairParticipants(list) {
+      return list is list &&
+             list.size() == 2 &&
+             list[0] is string && list[0].size() >= 1 && list[0].size() <= 128 &&
+             list[1] is string && list[1].size() >= 1 && list[1].size() <= 128 &&
+             list[0] != list[1];
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isPairDocAccessible(docId) {
+      return isSignedIn() && (
+        resource == null
+          ? docId.matches('^(' + request.auth.uid + '__[a-zA-Z0-9_\\-]+|[a-zA-Z0-9_\\-]+__' + request.auth.uid + ')$')
+          : request.auth.uid in existing().participantUids
+      );
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.bID is string && data.bID.size() >= 8 && data.bID.size() <= 24 &&
+             data.bIDLower is string && isValidBidHandle(data.bIDLower) &&
+             data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 32 &&
+             data.status is string && data.status.size() <= 48 &&
+             data.identityKey is string && data.identityKey.size() <= 256 &&
+             data.online is bool &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBidEntry(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.bID is string && data.bID.size() >= 8 && data.bID.size() <= 24 &&
+             data.bIDLower is string && isValidBidHandle(data.bIDLower) &&
+             data.nickname is string && data.nickname.size() >= 2 && data.nickname.size() <= 32 &&
+             data.status is string && data.status.size() <= 48 &&
+             data.identityKey is string && data.identityKey.size() <= 256 &&
+             data.online is bool &&
+             (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFriendRequest(data) {
+      return data.fromUid is string && data.fromUid.size() >= 1 && data.fromUid.size() <= 128 &&
+             data.toUid is string && data.toUid.size() >= 1 && data.toUid.size() <= 128 &&
+             data.fromUid != data.toUid &&
+             isValidPairParticipants(data.participantUids) &&
+             data.fromUid in data.participantUids &&
+             data.toUid in data.participantUids &&
+             data.fromBid is string && data.fromBid.size() >= 4 && data.fromBid.size() <= 28 &&
+             data.fromNickname is string && data.fromNickname.size() >= 1 && data.fromNickname.size() <= 32 &&
+             data.fromIdentityKey is string && data.fromIdentityKey.size() <= 256 &&
+             data.toBid is string && data.toBid.size() >= 4 && data.toBid.size() <= 28 &&
+             data.toNickname is string && data.toNickname.size() >= 1 && data.toNickname.size() <= 32 &&
+             data.toIdentityKey is string && data.toIdentityKey.size() <= 256 &&
+             data.status in ['pending', 'accepted', 'declined'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSharedChat(data) {
+      return isValidPairParticipants(data.participantUids) &&
+             data.p1Uid is string && data.p1Uid.size() >= 1 && data.p1Uid.size() <= 128 &&
+             data.p1Bid is string && data.p1Bid.size() >= 4 && data.p1Bid.size() <= 28 &&
+             data.p1Name is string && data.p1Name.size() >= 1 && data.p1Name.size() <= 32 &&
+             data.p2Uid is string && data.p2Uid.size() >= 1 && data.p2Uid.size() <= 128 &&
+             data.p2Bid is string && data.p2Bid.size() >= 4 && data.p2Bid.size() <= 28 &&
+             data.p2Name is string && data.p2Name.size() >= 1 && data.p2Name.size() <= 32 &&
+             data.p1Uid != data.p2Uid &&
+             data.p1Uid in data.participantUids &&
+             data.p2Uid in data.participantUids &&
+             data.lastMessagePreview is string && data.lastMessagePreview.size() <= 500 &&
+             data.lastSenderUid is string && data.lastSenderUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChatMessage(data) {
+      return data.chatId is string && isValidId(data.chatId) &&
+             data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.senderBid is string && data.senderBid.size() >= 4 && data.senderBid.size() <= 28 &&
+             isValidPairParticipants(data.participantUids) &&
+             data.senderUid in data.participantUids &&
+             data.contentType in ['text', 'flash', 'sticker', 'gif', 'location', 'poll', 'contact', 'game', 'call', 'missed_call', 'voice', 'image', 'video', 'round_video', 'audio', 'file'] &&
+             data.plaintextPreview is string && data.plaintextPreview.size() <= 4000 &&
+             data.ciphertextBase64 is string && data.ciphertextBase64.size() <= 8000 &&
+             data.ratchetHeaderBase64 is string && data.ratchetHeaderBase64.size() <= 1024 &&
+             data.reactionsJson is string && data.reactionsJson.size() <= 2000 &&
+             data.blinkCount is int && data.blinkCount >= 0 && data.blinkCount <= 100000 &&
+             data.state in ['sent', 'delivered', 'read'] &&
+             data.viewOnce is bool &&
+             data.viewed is bool &&
+             data.silent is bool &&
+             data.edited is bool &&
+             data.pinned is bool &&
+             (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128)) &&
+             (!('replyPreview' in data) || (data.replyPreview is string && data.replyPreview.size() <= 200)) &&
+             (!('pollJson' in data) || (data.pollJson is string && data.pollJson.size() <= 4000)) &&
+             (!('contactBid' in data) || (data.contactBid is string && data.contactBid.size() <= 40)) &&
+             (!('contactName' in data) || (data.contactName is string && data.contactName.size() <= 64)) &&
+             (!('locationLat' in data) || (data.locationLat is number)) &&
+             (!('locationLng' in data) || (data.locationLng is number)) &&
+             (!('effectType' in data) || (data.effectType is string && data.effectType.size() <= 32)) &&
+             (!('mediaUri' in data) || (data.mediaUri is string && data.mediaUri.size() <= 500)) &&
+             (!('expiresAtEpochMs' in data) || (data.expiresAtEpochMs is int && data.expiresAtEpochMs >= 0)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCallSignal(data) {
+      return data.callerUid is string && data.callerUid.size() >= 1 && data.callerUid.size() <= 128 &&
+             data.calleeUid is string && data.calleeUid.size() >= 1 && data.calleeUid.size() <= 128 &&
+             data.callerUid != data.calleeUid &&
+             isValidPairParticipants(data.participantUids) &&
+             data.callerUid in data.participantUids &&
+             data.calleeUid in data.participantUids &&
+             data.callerBid is string && data.callerBid.size() >= 4 && data.callerBid.size() <= 28 &&
+             data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 32 &&
+             data.calleeBid is string && data.calleeBid.size() >= 4 && data.calleeBid.size() <= 28 &&
+             data.calleeName is string && data.calleeName.size() >= 1 && data.calleeName.size() <= 32 &&
+             data.chatId is string && isValidId(data.chatId) &&
+             data.video is bool &&
+             data.status in ['ringing', 'accepted', 'ended', 'missed', 'declined'] &&
+             data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // 1. Private User Profiles (PII-isolated: owner only)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'bID', 'bIDLower', 'nickname', 'status', 'identityKey', 'online', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'bID', 'bIDLower', 'nickname', 'email', 'status', 'avatarUrl', 'identityKey', 'online', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().bID == existing().bID &&
+                       incoming().bIDLower == existing().bIDLower &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'status', 'avatarUrl', 'identityKey', 'online', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // 2. Public Non-PII bID Directory (Exact get lookup only; list scraping blocked)
+    match /bids/{bidHandle} {
+      allow get: if isSignedIn() && isValidBidHandle(bidHandle);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidBidHandle(bidHandle) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().bIDLower == bidHandle &&
+                       incoming().keys().hasAll(['userId', 'bID', 'bIDLower', 'nickname', 'status', 'identityKey', 'online', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'bID', 'bIDLower', 'nickname', 'status', 'avatarUrl', 'identityKey', 'online', 'createdAt', 'updatedAt']) &&
+                       isValidBidEntry(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidBidHandle(bidHandle) &&
+                       isValidBidEntry(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().bID == existing().bID &&
+                       incoming().bIDLower == existing().bIDLower &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'status', 'avatarUrl', 'identityKey', 'online', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidBidHandle(bidHandle) && existing().userId == request.auth.uid;
+    }
+
+    // 3. Cross-Device Friend Requests
+    match /friend_requests/{requestId} {
+      allow get: if isValidId(requestId) && isPairDocAccessible(requestId);
+      allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       isValidFriendRequest(incoming()) &&
+                       incoming().fromUid == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       (requestId == incoming().fromUid + '__' + incoming().toUid ||
+                        requestId == incoming().toUid + '__' + incoming().fromUid) &&
+                       incoming().keys().hasAll(['fromUid', 'toUid', 'participantUids', 'fromBid', 'fromNickname', 'fromIdentityKey', 'toBid', 'toNickname', 'toIdentityKey', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['fromUid', 'toUid', 'participantUids', 'fromBid', 'fromNickname', 'fromIdentityKey', 'toBid', 'toNickname', 'toIdentityKey', 'status', 'createdAt', 'updatedAt']) &&
+                       exists(/databases/$(database)/documents/users/$(incoming().toUid));
+
+      allow update: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       isValidFriendRequest(incoming()) &&
+                       request.auth.uid in existing().participantUids &&
+                       incoming().participantUids == existing().participantUids &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Recipient accepts or declines pending request
+                         (existing().status == 'pending' &&
+                          request.auth.uid == existing().toUid &&
+                          incoming().status in ['accepted', 'declined'] &&
+                          incoming().fromUid == existing().fromUid &&
+                          incoming().toUid == existing().toUid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'toNickname', 'toIdentityKey', 'updatedAt'])) ||
+                         // Action 2: Re-send pending request after a prior decline
+                         (existing().status == 'declined' &&
+                          incoming().status == 'pending' &&
+                          incoming().fromUid == request.auth.uid &&
+                          incoming().toUid in existing().participantUids &&
+                          incoming().toUid != request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['fromUid', 'toUid', 'fromBid', 'fromNickname', 'fromIdentityKey', 'toBid', 'toNickname', 'toIdentityKey', 'status', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(requestId) && request.auth.uid in existing().participantUids;
+    }
+
+    // 4. Shared 1:1 Chats & Real-Time Messages
+    match /chats/{chatId} {
+      allow get: if isValidId(chatId) && isPairDocAccessible(chatId);
+      allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       isValidSharedChat(incoming()) &&
+                       request.auth.uid in incoming().participantUids &&
+                       (chatId == incoming().p1Uid + '__' + incoming().p2Uid ||
+                        chatId == incoming().p2Uid + '__' + incoming().p1Uid) &&
+                       incoming().keys().hasAll(['participantUids', 'p1Uid', 'p1Bid', 'p1Name', 'p2Uid', 'p2Bid', 'p2Name', 'lastMessagePreview', 'lastSenderUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['participantUids', 'p1Uid', 'p1Bid', 'p1Name', 'p2Uid', 'p2Bid', 'p2Name', 'lastMessagePreview', 'lastSenderUid', 'createdAt', 'updatedAt']) &&
+                       exists(/databases/$(database)/documents/users/$(incoming().p1Uid)) &&
+                       exists(/databases/$(database)/documents/users/$(incoming().p2Uid));
+
+      allow update: if isSignedIn() &&
+                       isValidId(chatId) &&
+                       isValidSharedChat(incoming()) &&
+                       request.auth.uid in existing().participantUids &&
+                       incoming().participantUids == existing().participantUids &&
+                       incoming().p1Uid == existing().p1Uid &&
+                       incoming().p2Uid == existing().p2Uid &&
+                       incoming().p1Bid == existing().p1Bid &&
+                       incoming().p2Bid == existing().p2Bid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['p1Name', 'p2Name', 'lastMessagePreview', 'lastSenderUid', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(chatId) && request.auth.uid in existing().participantUids;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && resource != null && request.auth.uid in existing().participantUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         isValidChatMessage(incoming()) &&
+                         incoming().chatId == chatId &&
+                         incoming().senderUid == request.auth.uid &&
+                         incoming().keys().hasAll(['chatId', 'senderUid', 'senderBid', 'participantUids', 'contentType', 'plaintextPreview', 'ciphertextBase64', 'ratchetHeaderBase64', 'reactionsJson', 'blinkCount', 'state', 'viewOnce', 'viewed', 'silent', 'edited', 'pinned', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['chatId', 'senderUid', 'senderBid', 'participantUids', 'contentType', 'plaintextPreview', 'ciphertextBase64', 'ratchetHeaderBase64', 'replyToId', 'replyPreview', 'pollJson', 'contactBid', 'contactName', 'locationLat', 'locationLng', 'effectType', 'mediaUri', 'reactionsJson', 'blinkCount', 'state', 'viewOnce', 'viewed', 'silent', 'edited', 'pinned', 'expiresAtEpochMs', 'createdAt', 'updatedAt']) &&
+                         exists(/databases/$(database)/documents/chats/$(chatId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participantUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(chatId) &&
+                         isValidId(messageId) &&
+                         isValidChatMessage(incoming()) &&
+                         request.auth.uid in existing().participantUids &&
+                         incoming().chatId == existing().chatId &&
+                         incoming().senderUid == existing().senderUid &&
+                         incoming().senderBid == existing().senderBid &&
+                         incoming().participantUids == existing().participantUids &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action 1: Sender edits message text
+                           (request.auth.uid == existing().senderUid &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['plaintextPreview', 'ciphertextBase64', 'ratchetHeaderBase64', 'edited', 'updatedAt'])) ||
+                           // Action 2: Participant marks read/delivered, toggles reaction/blink/pin, or votes poll
+                           incoming().diff(existing()).affectedKeys().hasOnly(['state', 'reactionsJson', 'blinkCount', 'pollJson', 'pinned', 'updatedAt']) ||
+                           // Action 3: Recipient views and shreds a view-once Flash message
+                           (existing().viewOnce == true &&
+                            incoming().viewed == true &&
+                            incoming().plaintextPreview == '' &&
+                            incoming().ciphertextBase64 == '' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['viewed', 'plaintextPreview', 'ciphertextBase64', 'updatedAt']))
+                         );
+
+        allow delete: if isSignedIn() && isValidId(chatId) && isValidId(messageId) && request.auth.uid in existing().participantUids;
+      }
+    }
+
+    // 5. Real-Time Call Signaling
+    match /calls/{callId} {
+      allow get: if isSignedIn() && isValidId(callId) && resource != null && request.auth.uid in existing().participantUids;
+      allow list: if isSignedIn() && request.auth.uid in existing().participantUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(callId) &&
+                       isValidCallSignal(incoming()) &&
+                       incoming().callerUid == request.auth.uid &&
+                       incoming().status == 'ringing' &&
+                       incoming().keys().hasAll(['callerUid', 'calleeUid', 'participantUids', 'callerBid', 'callerName', 'calleeBid', 'calleeName', 'chatId', 'video', 'status', 'durationSec', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['callerUid', 'calleeUid', 'participantUids', 'callerBid', 'callerName', 'calleeBid', 'calleeName', 'chatId', 'video', 'status', 'durationSec', 'createdAt', 'updatedAt']) &&
+                       exists(/databases/$(database)/documents/users/$(incoming().calleeUid));
+
+      allow update: if isSignedIn() &&
+                       isValidId(callId) &&
+                       isValidCallSignal(incoming()) &&
+                       request.auth.uid in existing().participantUids &&
+                       !(existing().status in ['ended', 'missed', 'declined']) &&
+                       incoming().callerUid == existing().callerUid &&
+                       incoming().calleeUid == existing().calleeUid &&
+                       incoming().participantUids == existing().participantUids &&
+                       incoming().chatId == existing().chatId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (existing().status == 'ringing' &&
+                          incoming().status in ['accepted', 'ended', 'missed', 'declined'] &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'durationSec', 'updatedAt'])) ||
+                         (existing().status == 'accepted' &&
+                          incoming().status == 'ended' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'durationSec', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(callId) && request.auth.uid in existing().participantUids;
+    }
+  }
+}

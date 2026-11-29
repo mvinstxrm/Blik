@@ -3,9 +3,10 @@ package app.blik.core.data
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
 import app.blik.core.crypto.AndroidSecureTokenStore
 import app.blik.core.crypto.BlikSignalCryptoProvider
 import app.blik.core.crypto.CryptoProvider
@@ -14,116 +15,117 @@ import app.blik.core.network.BlikApiService
 import app.blik.core.network.BlikNetworkFactory
 import app.blik.core.network.BlikWebSocketClient
 import app.blik.core.network.HybridMessageTransport
-import app.blik.core.network.MessageEnvelopeDto
 import app.blik.core.network.MessageTransport
-import app.blik.core.network.OtpAutofillBus
-import app.blik.core.network.RegisterRequest
-import app.blik.core.network.SmsOtpEvent
 import app.blik.core.ui.R
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.time.Instant
 import java.util.UUID
 
 class AuthRepository(
     private val appContext: Context,
-    private val transport: MessageTransport,
     private val crypto: CryptoProvider,
     private val tokenStore: SecureTokenStore,
     private val prefs: BlikPreferencesStore,
     private val database: BlikDatabase,
-    private val wsClient: BlikWebSocketClient,
+    private val firestoreRepo: FirestoreMessengerRepository,
+    private val firebaseAuth: FirebaseAuth,
+    private val onBeforeSignOut: () -> Unit,
 ) {
     val preferences: Flow<BlikUserPreferences> = prefs.preferences
-    val smsDeliveryEvents: StateFlow<SmsOtpEvent?> = transport.smsDeliveryEvents
-    val autofillCodes: Flow<String> = OtpAutofillBus.codes
+    val authState: Flow<FirebaseUser?> = firebaseAuth.authStateFlow()
 
-    suspend fun requestOtp(phone: String): Result<Int> {
-        val installId = tokenStore.getOrCreateInstallId()
-        return transport.requestOtp(phone, installId).map { res ->
-            val event = transport.smsDeliveryEvents.value
-            if (event != null && !event.viaRemoteServer && !event.code.isNullOrBlank()) {
-                SmsOtpNotifier.showIncomingSmsNotification(appContext, event)
-            }
-            res.retryAfterSeconds
-        }
-    }
-
-    suspend fun verifyOtp(phone: String, code: String): Result<Boolean> {
-        val installId = tokenStore.getOrCreateInstallId()
-        return transport.verifyOtp(phone, code, installId).map { res ->
-            SmsOtpNotifier.cancel(appContext)
-            tokenStore.putString("access_jwt", res.accessToken)
-            tokenStore.putString("refresh_jwt", res.refreshToken)
-            if (res.accountExists) {
-                val existingName = prefs.preferences.first().userNickname.ifBlank { "Blik User" }
-                val existingBid = prefs.preferences.first().userBid.ifBlank { "bID_user_${phone.takeLast(4)}" }
+    suspend fun syncOrCheckRemoteProfile(uid: String): Result<FirestoreUserProfile?> {
+        return firestoreRepo.fetchOwnProfile(uid).map { profile ->
+            if (profile != null) {
                 prefs.setLoggedInUser(
-                    userId = "usr_${phone.hashCode()}",
-                    bId = existingBid,
-                    nickname = existingName,
-                    avatarUrl = null,
-                    phone = phone,
-                    memberSinceEpochMs = System.currentTimeMillis(),
+                    userId = profile.userId,
+                    bId = profile.bID,
+                    nickname = profile.nickname,
+                    avatarUrl = profile.avatarUrl,
+                    phone = profile.email.orEmpty(),
+                    memberSinceEpochMs = profile.createdAt?.toDate()?.time ?: System.currentTimeMillis(),
                 )
+                if (profile.status.isNotBlank()) {
+                    prefs.updateProfile(status = profile.status)
+                }
                 ensureWorkspaceReady()
-                wsClient.connect()
+                firestoreRepo.updateProfile(online = true)
             }
-            res.accountExists
+            profile
         }
     }
 
     suspend fun checkBidAvailable(handle: String): Boolean {
-        return transport.checkBidAvailability(handle).getOrDefault(false)
+        return firestoreRepo.isBidAvailable(handle).getOrDefault(false)
     }
 
-    suspend fun completeRegistration(
-        phone: String,
+    suspend fun claimProfileAndBid(
         nickname: String,
         rawHandle: String,
+        email: String?,
         avatarUrl: String?,
-    ): Result<Unit> {
-        val cleanHandle = rawHandle.trim().lowercase().removePrefix("bid_")
-        val fullBid = "bID_$cleanHandle"
+    ): Result<FirestoreUserProfile> {
         val bundle = crypto.ensureIdentityKeys()
-        return transport.registerUser(
-            RegisterRequest(
-                phone = phone,
-                nickname = nickname.trim(),
-                bID = fullBid,
-                avatarUrl = avatarUrl,
-                identityKey = bundle.identityKeyBase64,
-                signedPreKey = bundle.signedPreKeyBase64,
-                oneTimePreKeys = bundle.oneTimePreKeysBase64,
-            ),
-        ).map { res ->
-            tokenStore.putString("access_jwt", res.accessToken)
-            tokenStore.putString("refresh_jwt", res.refreshToken)
+        return firestoreRepo.claimProfileAndBid(
+            nickname = nickname,
+            rawHandle = rawHandle,
+            email = email,
+            avatarUrl = avatarUrl,
+            identityKey = bundle.identityKeyBase64,
+        ).onSuccess { profile ->
             prefs.setLoggedInUser(
-                userId = res.user.id,
-                bId = res.user.bID,
-                nickname = res.user.nickname,
-                avatarUrl = res.user.avatarUrl,
-                phone = phone,
-                memberSinceEpochMs = res.user.memberSinceEpochMs,
+                userId = profile.userId,
+                bId = profile.bID,
+                nickname = profile.nickname,
+                avatarUrl = avatarUrl ?: profile.avatarUrl,
+                phone = profile.email.orEmpty(),
+                memberSinceEpochMs = profile.createdAt?.toDate()?.time ?: System.currentTimeMillis(),
             )
             ensureWorkspaceReady()
-            wsClient.connect()
+        }
+    }
+
+    suspend fun updateProfileRemote(
+        nickname: String? = null,
+        status: String? = null,
+        avatarUrl: String? = null,
+    ) {
+        prefs.updateProfile(
+            nickname = nickname?.trim()?.take(32),
+            avatarUrl = avatarUrl,
+            status = status?.trim()?.take(48),
+        )
+        if (firebaseAuth.currentUser != null) {
+            firestoreRepo.updateProfile(
+                nickname = nickname,
+                status = status,
+                avatarUrl = avatarUrl,
+            )
         }
     }
 
     suspend fun ensureWorkspaceReady() {
         val now = System.currentTimeMillis()
-        // Remove any previously seeded demo contacts/moments so only real user contacts appear
         database.contactDao().deleteSeededFakeContacts()
         database.momentDao().deleteFakeMoments()
         database.chatDao().migrateLegacyAlertsName()
@@ -145,7 +147,7 @@ class AuthRepository(
                     lastMessageAtEpochMs = now,
                 ),
             )
-            val welcomeText = "Welcome to Blik v0.1.0.\n\nYour Curve25519 identity key & 100 one-time pre-keys were generated inside Android Keystore. Messages are encrypted end-to-end with Double Ratchet forward secrecy."
+            val welcomeText = "Welcome to Blik.\n\nYour Curve25519 identity key & 100 one-time pre-keys are active inside Android Keystore. Add friends by their bID to chat in real time across devices."
             val env = crypto.encryptMessage("system_blik_alerts", welcomeText)
             database.messageDao().upsert(
                 MessageEntity(
@@ -174,8 +176,8 @@ class AuthRepository(
             listOf(
                 DeviceSessionEntity(
                     id = "session_current",
-                    deviceName = "${Build.MANUFACTURER} ${Build.MODEL}",
-                    platform = "Android ${Build.VERSION.RELEASE}",
+                    deviceName = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
+                    platform = "Android ${android.os.Build.VERSION.RELEASE}",
                     lastActiveEpochMs = now,
                     isCurrent = true,
                 ),
@@ -183,19 +185,39 @@ class AuthRepository(
         )
     }
 
-    suspend fun panicWipe() {
-        wsClient.disconnect()
-        transport.requestAccountDeletion()
-        crypto.cryptoEraseAll()
-        database.clearAllTables()
-        prefs.clearAll()
+    suspend fun panicWipe(credentialManager: CredentialManager? = null) {
+        withContext(NonCancellable) {
+            onBeforeSignOut()
+            val currentUser = firebaseAuth.currentUser
+            val p = runCatching { prefs.preferences.first() }.getOrNull()
+            if (currentUser != null) {
+                val bidLower = BlikBidUtils.normalizeHandleOnly(p?.userBid.orEmpty())
+                runCatching { firestoreRepo.deleteUserAccountData(currentUser.uid, bidLower) }
+            }
+            if (credentialManager != null) {
+                runCatching { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
+            }
+            firebaseAuth.signOut()
+            crypto.cryptoEraseAll()
+            database.clearAllTables()
+            prefs.clearAll()
+        }
     }
 
-    suspend fun logout() {
-        wsClient.disconnect()
-        tokenStore.putString("access_jwt", null)
-        tokenStore.putString("refresh_jwt", null)
-        prefs.logout()
+    suspend fun logout(credentialManager: CredentialManager? = null) {
+        withContext(NonCancellable) {
+            onBeforeSignOut()
+            if (firebaseAuth.currentUser != null) {
+                runCatching { firestoreRepo.updateProfile(online = false) }
+            }
+            if (credentialManager != null) {
+                runCatching { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
+            }
+            firebaseAuth.signOut()
+            tokenStore.putString("access_jwt", null)
+            tokenStore.putString("refresh_jwt", null)
+            prefs.logout()
+        }
     }
 }
 
@@ -203,11 +225,20 @@ class ChatRepository(
     private val appContext: Context,
     private val database: BlikDatabase,
     private val crypto: CryptoProvider,
-    private val transport: MessageTransport,
     private val prefs: BlikPreferencesStore,
+    private val firestoreRepo: FirestoreMessengerRepository,
+    private val firebaseAuth: FirebaseAuth,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
+
+    private var chatsSyncJob: Job? = null
+    private var activeChatSyncJob: Job? = null
+    @Volatile
+    private var activeOpenChatId: String? = null
+
+    private val _cloudError = MutableStateFlow<String?>(null)
+    val cloudError: StateFlow<String?> = _cloudError.asStateFlow()
 
     val chats: Flow<List<ChatEntity>> = database.chatDao().observeChats()
     val archivedChats: Flow<List<ChatEntity>> = database.chatDao().observeArchivedChats()
@@ -226,48 +257,185 @@ class ChatRepository(
         }
     }
 
-    fun attachRealtimeListener(wsClient: BlikWebSocketClient) {
-        scope.launch {
-            wsClient.events.collect { event ->
-                when (event.type) {
-                    "message.state" -> {
-                        val msgId = event.messageId ?: return@collect
-                        val st = event.state ?: return@collect
-                        database.messageDao().updateState(msgId, st)
-                    }
-                    "message.new" -> {
-                        val cid = event.chatId ?: return@collect
-                        val msgId = event.messageId ?: UUID.randomUUID().toString()
-                        val body = event.payload ?: return@collect
-                        val chat = database.chatDao().getChat(cid) ?: return@collect
-                        database.messageDao().upsert(
-                            MessageEntity(
-                                id = msgId,
-                                chatId = cid,
-                                senderId = event.senderId ?: chat.peerId,
-                                isOutgoing = false,
-                                contentType = "text",
-                                plaintextPreview = body,
-                                ciphertextBase64 = "",
-                                ratchetHeaderBase64 = "",
-                                state = "delivered",
-                                createdAtEpochMs = event.timestampEpochMs,
-                            ),
-                        )
+    fun clearCloudError() {
+        _cloudError.value = null
+    }
+
+    fun startCloudSync(uid: String) {
+        if (uid.isBlank()) return
+        chatsSyncJob?.cancel()
+        chatsSyncJob = scope.launch {
+            firestoreRepo.observeChats(uid)
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    _cloudError.value = error.localizedMessage ?: "Failed to sync chats"
+                }
+                .collect { remoteChats ->
+                    remoteChats.forEach { fc ->
+                        val p1IsMe = fc.p1Uid == uid
+                        val peerUid = if (p1IsMe) fc.p2Uid else fc.p1Uid
+                        val peerBid = if (p1IsMe) fc.p2Bid else fc.p1Bid
+                        val peerName = if (p1IsMe) fc.p2Name else fc.p1Name
+                        val remoteUpdatedMs = fc.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                        val existing = database.chatDao().getChat(fc.id)
+
+                        val unread = if (existing == null) {
+                            if (fc.lastSenderUid.isNotBlank() && fc.lastSenderUid != uid && activeOpenChatId != fc.id) 1 else 0
+                        } else {
+                            val hasNewIncoming = fc.lastSenderUid.isNotBlank() &&
+                                fc.lastSenderUid != uid &&
+                                activeOpenChatId != fc.id &&
+                                remoteUpdatedMs > existing.lastMessageAtEpochMs
+                            if (hasNewIncoming) existing.unreadCount + 1 else existing.unreadCount
+                        }
+
                         database.chatDao().upsert(
-                            chat.copy(
-                                unreadCount = chat.unreadCount + 1,
-                                lastMessagePreview = body,
-                                lastMessageAtEpochMs = event.timestampEpochMs,
+                            ChatEntity(
+                                id = fc.id,
+                                peerId = peerUid,
+                                peerBid = peerBid,
+                                peerName = peerName,
+                                peerAvatarUrl = existing?.peerAvatarUrl,
+                                isSystemChannel = false,
+                                isVerified = true,
+                                isPinned = existing?.isPinned ?: false,
+                                isMuted = existing?.isMuted ?: false,
+                                isArchived = existing?.isArchived ?: false,
+                                unreadCount = unread,
+                                lastMessagePreview = fc.lastMessagePreview,
+                                lastMessageAtEpochMs = maxOf(existing?.lastMessageAtEpochMs ?: 0L, remoteUpdatedMs),
+                                draftText = existing?.draftText.orEmpty(),
                             ),
                         )
                     }
                 }
-            }
         }
     }
 
+    fun startChatMessagesSync(chatId: String, uid: String) {
+        activeOpenChatId = chatId
+        scope.launch {
+            database.chatDao().markRead(chatId)
+        }
+        if (!isRemoteSharedChat(chatId) || uid.isBlank()) return
+        activeChatSyncJob?.cancel()
+        activeChatSyncJob = scope.launch {
+            firestoreRepo.observeMessages(chatId, uid)
+                .catch { error ->
+                    if (error is CancellationException) throw error
+                    _cloudError.value = error.localizedMessage ?: "Failed to sync messages"
+                }
+                .collect { remoteMessages ->
+                    val ghostMode = runCatching { prefs.preferences.first().ghostMode }.getOrDefault(false)
+                    remoteMessages.forEach { fm ->
+                        val localExisting = database.messageDao().getMessage(fm.id)
+                        val createdMs = fm.createdAt?.toDate()?.time ?: localExisting?.createdAtEpochMs ?: System.currentTimeMillis()
+                        val entity = MessageEntity(
+                            id = fm.id,
+                            chatId = fm.chatId.ifBlank { chatId },
+                            senderId = fm.senderUid,
+                            isOutgoing = fm.senderUid == uid,
+                            contentType = fm.contentType,
+                            plaintextPreview = fm.plaintextPreview,
+                            ciphertextBase64 = fm.ciphertextBase64,
+                            ratchetHeaderBase64 = fm.ratchetHeaderBase64,
+                            mediaUri = fm.mediaUri ?: localExisting?.mediaUri,
+                            durationMs = localExisting?.durationMs ?: 0L,
+                            fileName = localExisting?.fileName,
+                            fileSizeBytes = localExisting?.fileSizeBytes ?: 0L,
+                            locationLat = fm.locationLat,
+                            locationLng = fm.locationLng,
+                            pollJson = fm.pollJson,
+                            contactBid = fm.contactBid,
+                            contactName = fm.contactName,
+                            replyToId = fm.replyToId,
+                            replyPreview = fm.replyPreview,
+                            state = fm.state,
+                            isPinned = fm.pinned,
+                            blinkedByMe = localExisting?.blinkedByMe ?: false,
+                            blinkCount = fm.blinkCount.toInt(),
+                            reactionsJson = fm.reactionsJson,
+                            isSilent = fm.silent,
+                            effectType = fm.effectType,
+                            viewOnce = fm.viewOnce,
+                            viewed = fm.viewed,
+                            isEdited = fm.edited,
+                            expiresAtEpochMs = fm.expiresAtEpochMs,
+                            createdAtEpochMs = createdMs,
+                        )
+                        database.messageDao().upsert(entity)
+
+                        if (fm.senderUid != uid && fm.state == "sent") {
+                            val targetState = if (ghostMode) "delivered" else "read"
+                            firestoreRepo.updateMessageInteraction(
+                                chatId = chatId,
+                                messageId = fm.id,
+                                fields = mapOf("state" to targetState),
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    fun stopActiveChatMessagesSync(chatId: String) {
+        if (activeOpenChatId == chatId) {
+            activeOpenChatId = null
+            activeChatSyncJob?.cancel()
+            activeChatSyncJob = null
+        }
+    }
+
+    fun stopCloudSync() {
+        chatsSyncJob?.cancel()
+        chatsSyncJob = null
+        activeChatSyncJob?.cancel()
+        activeChatSyncJob = null
+        activeOpenChatId = null
+    }
+
+    private fun isRemoteSharedChat(chatId: String): Boolean {
+        return chatId.contains("__") && chatId != "chat_blink_alerts" && chatId != "chat_saved_messages"
+    }
+
     suspend fun openOrCreateChat(contact: ContactEntity): String {
+        val myUid = firebaseAuth.currentUser?.uid
+        val isRealRemotePeer = !myUid.isNullOrBlank() &&
+            contact.id.isNotBlank() &&
+            contact.id != myUid &&
+            !contact.id.startsWith("dev_") &&
+            !contact.id.startsWith("bid_") &&
+            !contact.id.startsWith("bID_")
+
+        if (isRealRemotePeer && myUid != null) {
+            val userPrefs = prefs.preferences.first()
+            val remoteChatId = firestoreRepo.ensureSharedChat(
+                myBid = userPrefs.userBid,
+                myName = userPrefs.userNickname,
+                peerUid = contact.id,
+                peerBid = contact.bID,
+                peerName = contact.nickname,
+            ).getOrElse { BlikBidUtils.deterministicPairId(myUid, contact.id) }
+
+            val existing = database.chatDao().getChat(remoteChatId)
+            if (existing == null) {
+                database.chatDao().upsert(
+                    ChatEntity(
+                        id = remoteChatId,
+                        peerId = contact.id,
+                        peerBid = contact.bID,
+                        peerName = contact.nickname,
+                        peerAvatarUrl = contact.avatarUrl,
+                        isSystemChannel = false,
+                        isVerified = true,
+                        lastMessagePreview = "End-to-end encrypted chat started",
+                        lastMessageAtEpochMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            return remoteChatId
+        }
+
         val chatId = "chat_${contact.id}"
         if (database.chatDao().getChat(chatId) == null) {
             val handleLabel = contact.bID.ifBlank { contact.phoneNumber ?: contact.id }
@@ -294,18 +462,67 @@ class ChatRepository(
         peerId: String = peerBid.ifBlank { peerName },
         avatarUrl: String? = null,
     ): String {
-        val safeKey = peerId.replace(Regex("[^A-Za-z0-9_+]"), "_")
+        val myUid = firebaseAuth.currentUser?.uid
+        val resolvedPeerEntry = if (
+            !myUid.isNullOrBlank() &&
+            (peerId.startsWith("bid_", true) || peerId.startsWith("bID_") || peerId == peerBid) &&
+            peerBid.isNotBlank()
+        ) {
+            firestoreRepo.lookupUserByBid(peerBid).getOrNull()
+        } else {
+            null
+        }
+        val effectivePeerUid = resolvedPeerEntry?.userId ?: peerId
+        val effectivePeerName = resolvedPeerEntry?.nickname ?: peerName
+        val effectivePeerBid = resolvedPeerEntry?.bID ?: peerBid
+
+        val isRealRemotePeer = !myUid.isNullOrBlank() &&
+            effectivePeerUid.isNotBlank() &&
+            effectivePeerUid != myUid &&
+            !effectivePeerUid.startsWith("dev_") &&
+            !effectivePeerUid.startsWith("bid_") &&
+            !effectivePeerUid.startsWith("bID_")
+
+        if (isRealRemotePeer && myUid != null) {
+            val userPrefs = prefs.preferences.first()
+            val remoteChatId = firestoreRepo.ensureSharedChat(
+                myBid = userPrefs.userBid,
+                myName = userPrefs.userNickname,
+                peerUid = effectivePeerUid,
+                peerBid = effectivePeerBid,
+                peerName = effectivePeerName,
+            ).getOrElse { BlikBidUtils.deterministicPairId(myUid, effectivePeerUid) }
+
+            if (database.chatDao().getChat(remoteChatId) == null) {
+                database.chatDao().upsert(
+                    ChatEntity(
+                        id = remoteChatId,
+                        peerId = effectivePeerUid,
+                        peerBid = effectivePeerBid.ifBlank { effectivePeerUid },
+                        peerName = effectivePeerName,
+                        peerAvatarUrl = avatarUrl ?: resolvedPeerEntry?.avatarUrl,
+                        isSystemChannel = false,
+                        isVerified = true,
+                        lastMessagePreview = "End-to-end encrypted chat started",
+                        lastMessageAtEpochMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            return remoteChatId
+        }
+
+        val safeKey = effectivePeerUid.replace(Regex("[^A-Za-z0-9_+]"), "_")
         val chatId = "chat_$safeKey"
         if (database.chatDao().getChat(chatId) == null) {
             database.chatDao().upsert(
                 ChatEntity(
                     id = chatId,
-                    peerId = peerId,
-                    peerBid = peerBid.ifBlank { peerId },
-                    peerName = peerName,
+                    peerId = effectivePeerUid,
+                    peerBid = effectivePeerBid.ifBlank { effectivePeerUid },
+                    peerName = effectivePeerName,
                     peerAvatarUrl = avatarUrl,
                     isSystemChannel = false,
-                    isVerified = peerBid.startsWith("bID_"),
+                    isVerified = effectivePeerBid.startsWith("bID_"),
                     lastMessagePreview = "End-to-end encrypted chat started",
                     lastMessageAtEpochMs = System.currentTimeMillis(),
                 ),
@@ -372,12 +589,16 @@ class ChatRepository(
         val envelope = crypto.encryptMessage(chat.peerId, plaintext)
         val msgId = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
+        val myUid = firebaseAuth.currentUser?.uid ?: userPrefs.userId.ifBlank { "me" }
+        val isRemote = isRemoteSharedChat(chatId) && firebaseAuth.currentUser != null
 
         val finalType = if (isFlash) "flash" else contentType
+        val encodedPoll = pollData?.let { json.encodeToString(it) }
+        val replySnippet = replyTo?.plaintextPreview?.take(60)
         val message = MessageEntity(
             id = msgId,
             chatId = chatId,
-            senderId = userPrefs.userId.ifBlank { "me" },
+            senderId = myUid,
             isOutgoing = true,
             contentType = finalType,
             plaintextPreview = plaintext,
@@ -390,12 +611,12 @@ class ChatRepository(
             fileSizeBytes = fileSizeBytes,
             locationLat = locationLat,
             locationLng = locationLng,
-            pollJson = pollData?.let { json.encodeToString(it) },
+            pollJson = encodedPoll,
             contactBid = contactBid,
             contactName = contactName,
             replyToId = replyTo?.id,
-            replyPreview = replyTo?.plaintextPreview?.take(60),
-            state = "pending",
+            replyPreview = replySnippet,
+            state = if (isRemote) "pending" else "delivered",
             isSilent = isSilent,
             effectType = effectType,
             viewOnce = isFlash,
@@ -403,6 +624,7 @@ class ChatRepository(
             createdAtEpochMs = now,
         )
         database.messageDao().upsert(message)
+
         val previewLabel = when (finalType) {
             "flash" -> "⚡ Flash message"
             "image" -> "📷 Photo"
@@ -425,26 +647,34 @@ class ChatRepository(
             ),
         )
 
-        val dto = MessageEnvelopeDto(
-            id = msgId,
-            chatId = chatId,
-            senderId = crypto.hashPhoneForDiscovery(userPrefs.userId),
-            recipientId = crypto.hashPhoneForDiscovery(chat.peerId),
-            ciphertext = envelope.ciphertextBase64,
-            ratchetHeader = envelope.ratchetHeaderBase64,
-            contentType = message.contentType,
-            viewOnce = isFlash,
-            createdAt = Instant.ofEpochMilli(now).toString(),
-            state = "pending",
-        )
-
-        scope.launch {
-            transport.sendEncryptedEnvelope(chatId, dto)
-            delay(250)
-            database.messageDao().updateState(msgId, "delivered")
-            if (!userPrefs.ghostMode) {
-                delay(450)
-                database.messageDao().updateState(msgId, "read")
+        if (isRemote) {
+            val participants = BlikBidUtils.sortedParticipants(myUid, chat.peerId)
+            firestoreRepo.sendMessage(
+                chatId = chatId,
+                messageId = msgId,
+                participantUids = participants,
+                senderBid = userPrefs.userBid,
+                previewLabel = previewLabel,
+                contentType = finalType,
+                plaintextPreview = plaintext,
+                ciphertextBase64 = envelope.ciphertextBase64,
+                ratchetHeaderBase64 = envelope.ratchetHeaderBase64,
+                replyToId = replyTo?.id,
+                replyPreview = replySnippet,
+                pollJson = encodedPoll,
+                contactBid = contactBid,
+                contactName = contactName,
+                locationLat = locationLat,
+                locationLng = locationLng,
+                effectType = effectType,
+                mediaUri = mediaUri,
+                viewOnce = isFlash,
+                silent = isSilent,
+                expiresAtEpochMs = expiresAt,
+            ).onSuccess {
+                database.messageDao().updateState(msgId, "sent")
+            }.onFailure { err ->
+                _cloudError.value = err.localizedMessage ?: "Failed to send message"
             }
         }
     }
@@ -454,6 +684,13 @@ class ChatRepository(
         val next = !msg.blinkedByMe
         val count = if (next) msg.blinkCount + 1 else maxOf(0, msg.blinkCount - 1)
         database.messageDao().updateBlink(messageId, next, count)
+        if (isRemoteSharedChat(msg.chatId) && firebaseAuth.currentUser != null) {
+            firestoreRepo.updateMessageInteraction(
+                chatId = msg.chatId,
+                messageId = messageId,
+                fields = mapOf("blinkCount" to count.toLong()),
+            )
+        }
     }
 
     suspend fun toggleReaction(messageId: String, emoji: String) {
@@ -469,10 +706,29 @@ class ChatRepository(
         }
         val encoded = if (current.isEmpty()) "" else json.encodeToString(current)
         database.messageDao().updateReactions(messageId, encoded)
+        if (isRemoteSharedChat(msg.chatId) && firebaseAuth.currentUser != null) {
+            firestoreRepo.updateMessageInteraction(
+                chatId = msg.chatId,
+                messageId = messageId,
+                fields = mapOf("reactionsJson" to encoded),
+            )
+        }
     }
 
     suspend fun shredFlashMessage(messageId: String) {
+        val msg = database.messageDao().getMessage(messageId)
         database.messageDao().markFlashViewedAndShred(messageId)
+        if (msg != null && isRemoteSharedChat(msg.chatId) && firebaseAuth.currentUser != null) {
+            firestoreRepo.updateMessageInteraction(
+                chatId = msg.chatId,
+                messageId = messageId,
+                fields = mapOf(
+                    "viewed" to true,
+                    "plaintextPreview" to "",
+                    "ciphertextBase64" to "",
+                ),
+            )
+        }
     }
 
     suspend fun votePoll(messageId: String, optionId: String) {
@@ -494,7 +750,15 @@ class ChatRepository(
                 }
             },
         )
-        database.messageDao().updatePoll(messageId, json.encodeToString(updated))
+        val updatedJson = json.encodeToString(updated)
+        database.messageDao().updatePoll(messageId, updatedJson)
+        if (isRemoteSharedChat(msg.chatId) && firebaseAuth.currentUser != null) {
+            firestoreRepo.updateMessageInteraction(
+                chatId = msg.chatId,
+                messageId = messageId,
+                fields = mapOf("pollJson" to updatedJson),
+            )
+        }
     }
 
     suspend fun toggleChatPin(chatId: String, pinned: Boolean) = database.chatDao().setPinned(chatId, pinned)
@@ -522,6 +786,18 @@ class ChatRepository(
         if (chat.lastMessageAtEpochMs <= msg.createdAtEpochMs) {
             database.chatDao().upsert(chat.copy(lastMessagePreview = trimmed))
         }
+        if (isRemoteSharedChat(msg.chatId) && firebaseAuth.currentUser?.uid == msg.senderId) {
+            firestoreRepo.updateMessageInteraction(
+                chatId = msg.chatId,
+                messageId = messageId,
+                fields = mapOf(
+                    "plaintextPreview" to trimmed,
+                    "ciphertextBase64" to envelope.ciphertextBase64,
+                    "ratchetHeaderBase64" to envelope.ratchetHeaderBase64,
+                    "edited" to true,
+                ),
+            )
+        }
     }
 
     suspend fun forwardMessage(source: MessageEntity, targetChatId: String) {
@@ -542,8 +818,25 @@ class ChatRepository(
         )
     }
 
-    suspend fun deleteMessage(messageId: String) = database.messageDao().deleteMessage(messageId)
-    suspend fun toggleMessagePin(messageId: String, pinned: Boolean) = database.messageDao().setPinned(messageId, pinned)
+    suspend fun deleteMessage(messageId: String) {
+        val msg = database.messageDao().getMessage(messageId)
+        database.messageDao().deleteMessage(messageId)
+        if (msg != null && isRemoteSharedChat(msg.chatId) && firebaseAuth.currentUser != null) {
+            firestoreRepo.deleteRemoteMessage(msg.chatId, messageId)
+        }
+    }
+
+    suspend fun toggleMessagePin(messageId: String, pinned: Boolean) {
+        val msg = database.messageDao().getMessage(messageId)
+        database.messageDao().setPinned(messageId, pinned)
+        if (msg != null && isRemoteSharedChat(msg.chatId) && firebaseAuth.currentUser != null) {
+            firestoreRepo.updateMessageInteraction(
+                chatId = msg.chatId,
+                messageId = messageId,
+                fields = mapOf("pinned" to pinned),
+            )
+        }
+    }
 
     suspend fun addMoment(caption: String, mediaUri: String? = null) {
         val p = prefs.preferences.first()
@@ -589,19 +882,85 @@ class ChatRepository(
     }
 
     suspend fun simulatePullRefresh() {
-        delay(650)
+        delay(400)
         database.messageDao().deleteExpired(System.currentTimeMillis())
     }
 }
 
 class PeopleRepository(
     private val database: BlikDatabase,
-    private val transport: MessageTransport,
     private val crypto: CryptoProvider,
+    private val prefs: BlikPreferencesStore,
+    private val firestoreRepo: FirestoreMessengerRepository,
+    private val firebaseAuth: FirebaseAuth,
 ) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var syncJob: Job? = null
+
+    private val _friendRequests = MutableStateFlow<List<FirestoreFriendRequest>>(emptyList())
+    val friendRequests: StateFlow<List<FirestoreFriendRequest>> = _friendRequests.asStateFlow()
+
+    private val _incomingCalls = MutableStateFlow<List<FirestoreCallSignal>>(emptyList())
+    val incomingCalls: StateFlow<List<FirestoreCallSignal>> = _incomingCalls.asStateFlow()
+
     fun observeContacts(): Flow<List<ContactEntity>> = database.contactDao().observeContacts()
     fun searchLocal(query: String): Flow<List<ContactEntity>> = database.contactDao().searchContacts(query)
     fun observeCallHistory(): Flow<List<CallHistoryEntity>> = database.callHistoryDao().observeCallHistory()
+
+    fun startCloudSync(uid: String) {
+        if (uid.isBlank()) return
+        syncJob?.cancel()
+        syncJob = scope.launch {
+            launch {
+                firestoreRepo.observeFriendRequests(uid)
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                    }
+                    .collect { requests ->
+                        _friendRequests.value = requests
+                        requests.filter { it.status == "accepted" }.forEach { req ->
+                            val iAmSender = req.fromUid == uid
+                            val peerUid = if (iAmSender) req.toUid else req.fromUid
+                            val peerBid = if (iAmSender) req.toBid else req.fromBid
+                            val peerName = if (iAmSender) req.toNickname else req.fromNickname
+                            val peerKey = if (iAmSender) req.toIdentityKey else req.fromIdentityKey
+                            val existing = database.contactDao().getContactById(peerUid)
+                            database.contactDao().upsert(
+                                ContactEntity(
+                                    id = peerUid,
+                                    bID = peerBid,
+                                    nickname = existing?.nickname?.takeIf { it.isNotBlank() && !it.startsWith("bID_") } ?: peerName,
+                                    phoneNumber = existing?.phoneNumber,
+                                    avatarUrl = existing?.avatarUrl,
+                                    identityKey = peerKey.ifBlank { existing?.identityKey ?: "k_$peerBid" },
+                                    isAdded = true,
+                                    isOnBlik = true,
+                                    fromDeviceContacts = existing?.fromDeviceContacts ?: false,
+                                    isOnline = true,
+                                    lastSeenEpochMs = System.currentTimeMillis(),
+                                ),
+                            )
+                        }
+                    }
+            }
+            launch {
+                firestoreRepo.observeIncomingCalls(uid)
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                    }
+                    .collect { signals ->
+                        _incomingCalls.value = signals
+                    }
+            }
+        }
+    }
+
+    fun stopCloudSync() {
+        syncJob?.cancel()
+        syncJob = null
+        _friendRequests.value = emptyList()
+        _incomingCalls.value = emptyList()
+    }
 
     suspend fun syncDeviceContacts(context: Context): Int = withContext(Dispatchers.IO) {
         val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
@@ -664,52 +1023,95 @@ class PeopleRepository(
         collected.size
     }
 
-    suspend fun addContactByBid(rawHandle: String, nicknameInput: String): ContactEntity {
-        val clean = rawHandle.trim().removePrefix("@").removePrefix("https://blik.app/u/")
-        val normalizedBid = if (clean.startsWith("bID_", ignoreCase = true)) {
-            "bID_${clean.substring(4)}"
-        } else {
-            "bID_${clean.lowercase()}"
-        }
-        val existing = database.contactDao().getContactByBid(normalizedBid)
-        val remoteMatch = transport.searchUsers(normalizedBid.removePrefix("bID_"))
-            .getOrDefault(emptyList())
-            .firstOrNull { it.bID.equals(normalizedBid, ignoreCase = true) }
+    suspend fun lookupUserByBid(rawQuery: String): Result<FirestoreBidEntry?> {
+        return firestoreRepo.lookupUserByBid(rawQuery)
+    }
 
+    suspend fun saveFoundUserAsContact(entry: FirestoreBidEntry, nicknameOverride: String = ""): ContactEntity {
+        val existing = database.contactDao().getContactById(entry.userId)
         val contact = ContactEntity(
-            id = existing?.id ?: remoteMatch?.id ?: "bid_${normalizedBid.lowercase()}",
-            bID = remoteMatch?.bID ?: normalizedBid,
-            nickname = nicknameInput.trim().ifBlank { remoteMatch?.nickname ?: normalizedBid },
+            id = entry.userId,
+            bID = entry.bID,
+            nickname = nicknameOverride.trim().ifBlank { entry.nickname },
             phoneNumber = existing?.phoneNumber,
-            avatarUrl = remoteMatch?.avatarUrl ?: existing?.avatarUrl,
-            identityKey = remoteMatch?.identityKey ?: existing?.identityKey ?: "k_${normalizedBid.lowercase()}",
+            avatarUrl = entry.avatarUrl ?: existing?.avatarUrl,
+            identityKey = entry.identityKey.ifBlank { "k_${entry.bID}" },
             isAdded = true,
             isOnBlik = true,
             fromDeviceContacts = existing?.fromDeviceContacts ?: false,
-            isOnline = remoteMatch?.isOnline ?: false,
+            isOnline = entry.online,
             lastSeenEpochMs = System.currentTimeMillis(),
         )
         database.contactDao().upsert(contact)
         return contact
     }
 
-    suspend fun searchRemoteAndSync(query: String) {
-        val remote = transport.searchUsers(query).getOrDefault(emptyList())
-        if (remote.isNotEmpty()) {
-            database.contactDao().upsertAll(
-                remote.map { u ->
-                    ContactEntity(
-                        id = u.id,
-                        bID = u.bID,
-                        nickname = u.nickname,
-                        avatarUrl = u.avatarUrl,
-                        identityKey = u.identityKey ?: "k_${u.bID}",
-                        isAdded = false,
-                        isOnBlik = true,
-                        isOnline = u.isOnline,
-                    )
-                },
+    suspend fun sendFriendRequest(target: FirestoreBidEntry): Result<String> {
+        val userPrefs = prefs.preferences.first()
+        val myKeys = crypto.ensureIdentityKeys()
+        return firestoreRepo.sendFriendRequest(
+            myBid = userPrefs.userBid,
+            myNickname = userPrefs.userNickname,
+            myIdentityKey = myKeys.identityKeyBase64,
+            target = target,
+        )
+    }
+
+    suspend fun respondToFriendRequest(request: FirestoreFriendRequest, accept: Boolean): Result<String?> {
+        val userPrefs = prefs.preferences.first()
+        val myKeys = crypto.ensureIdentityKeys()
+        val result = firestoreRepo.respondToFriendRequest(
+            request = request,
+            accept = accept,
+            myBid = userPrefs.userBid,
+            myNickname = userPrefs.userNickname,
+            myIdentityKey = myKeys.identityKeyBase64,
+        )
+        if (accept && result.isSuccess) {
+            val peerContact = ContactEntity(
+                id = request.fromUid,
+                bID = request.fromBid,
+                nickname = request.fromNickname,
+                identityKey = request.fromIdentityKey,
+                isAdded = true,
+                isOnBlik = true,
+                isOnline = true,
+                lastSeenEpochMs = System.currentTimeMillis(),
             )
+            database.contactDao().upsert(peerContact)
+            val chatId = result.getOrNull()
+            if (!chatId.isNullOrBlank() && database.chatDao().getChat(chatId) == null) {
+                database.chatDao().upsert(
+                    ChatEntity(
+                        id = chatId,
+                        peerId = request.fromUid,
+                        peerBid = request.fromBid,
+                        peerName = request.fromNickname,
+                        isSystemChannel = false,
+                        isVerified = true,
+                        lastMessagePreview = "End-to-end encrypted chat started",
+                        lastMessageAtEpochMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+        return result
+    }
+
+    suspend fun cancelOrRemoveFriend(requestId: String): Result<Unit> {
+        return firestoreRepo.cancelOrRemoveFriend(requestId)
+    }
+
+    suspend fun addContactByBid(rawHandle: String, nicknameInput: String): Result<ContactEntity> {
+        val myUid = firebaseAuth.currentUser?.uid
+        return firestoreRepo.lookupUserByBid(rawHandle).mapCatching { found ->
+            val target = found ?: throw IllegalStateException("User not found for this bID")
+            if (target.userId == myUid) {
+                throw IllegalStateException("You cannot add yourself")
+            }
+            val contact = saveFoundUserAsContact(target, nicknameInput)
+            sendFriendRequest(target)
+            contact
         }
     }
 
@@ -726,18 +1128,46 @@ class PeopleRepository(
         isVideo: Boolean,
         direction: String = "outgoing",
         durationSec: Int = 0,
+        chatId: String = "",
     ): String {
         val callId = UUID.randomUUID().toString()
-        runCatching {
-            transport.initiateCall(
-                calleeId = peerId,
-                type = if (isVideo) "video" else "voice",
-            )
+        val myUid = firebaseAuth.currentUser?.uid
+        val resolvedPeerUid = if (
+            !myUid.isNullOrBlank() &&
+            (peerId.isBlank() || peerId.startsWith("bid_", true) || peerId.startsWith("bID_")) &&
+            peerBid.isNotBlank()
+        ) {
+            firestoreRepo.lookupUserByBid(peerBid).getOrNull()?.userId ?: peerId
+        } else {
+            peerId
         }
+
+        if (!myUid.isNullOrBlank() &&
+            resolvedPeerUid.isNotBlank() &&
+            resolvedPeerUid != myUid &&
+            !resolvedPeerUid.startsWith("dev_") &&
+            !resolvedPeerUid.startsWith("bid_")
+        ) {
+            val userPrefs = prefs.preferences.first()
+            val deterministicChat = chatId.ifBlank { BlikBidUtils.deterministicPairId(myUid, resolvedPeerUid) }
+            runCatching {
+                firestoreRepo.createCallSignal(
+                    callId = callId,
+                    calleeUid = resolvedPeerUid,
+                    callerBid = userPrefs.userBid,
+                    callerName = userPrefs.userNickname,
+                    calleeBid = peerBid,
+                    calleeName = peerName,
+                    chatId = deterministicChat,
+                    video = isVideo,
+                )
+            }
+        }
+
         database.callHistoryDao().upsert(
             CallHistoryEntity(
                 id = callId,
-                peerId = peerId,
+                peerId = resolvedPeerUid,
                 peerBid = peerBid,
                 peerName = peerName,
                 peerPhone = peerPhone,
@@ -754,6 +1184,17 @@ class PeopleRepository(
     suspend fun updateCallOutcome(callId: String, direction: String, durationSec: Int) {
         if (callId.isBlank()) return
         database.callHistoryDao().updateOutcome(callId, direction, durationSec)
+        if (firebaseAuth.currentUser != null) {
+            val remoteStatus = if (direction == "missed") "missed" else "ended"
+            runCatching {
+                firestoreRepo.updateCallSignal(callId, remoteStatus, durationSec)
+            }
+        }
+    }
+
+    suspend fun updateCallSignalStatus(callId: String, status: String, durationSec: Int = 0) {
+        if (callId.isBlank() || firebaseAuth.currentUser == null) return
+        firestoreRepo.updateCallSignal(callId, status, durationSec)
     }
 
     suspend fun deleteCallHistory(callId: String) {
@@ -794,12 +1235,19 @@ class SettingsRepository(
         context.cacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 }
 
-class BlikAppContainer(context: Context) {
+class BlikAppContainer(
+    context: Context,
+    val firestoreDatabaseId: String,
+) {
     val appContext: Context = context.applicationContext
     val tokenStore: AndroidSecureTokenStore = AndroidSecureTokenStore(appContext)
     val cryptoProvider: CryptoProvider = BlikSignalCryptoProvider(tokenStore)
     val preferencesStore: BlikPreferencesStore = BlikPreferencesStore(appContext)
     val database: BlikDatabase = BlikDatabase.create(appContext, tokenStore)
+
+    val firebaseAuth: FirebaseAuth = Firebase.auth
+    val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(firestoreDatabaseId)
+    val firestoreRepo = FirestoreMessengerRepository(firestore, firebaseAuth)
 
     private val okHttpClient = BlikNetworkFactory.createOkHttpClient(tokenStore, enablePinning = true)
     val apiService: BlikApiService = BlikNetworkFactory.createApiService("https://api.blik.app/v1/", okHttpClient)
@@ -811,28 +1259,33 @@ class BlikAppContainer(context: Context) {
         tenorApiKey = "",
     )
 
-    val authRepository = AuthRepository(
-        appContext = appContext,
-        transport = messageTransport,
-        crypto = cryptoProvider,
-        tokenStore = tokenStore,
-        prefs = preferencesStore,
-        database = database,
-        wsClient = webSocketClient,
-    )
     val chatRepository = ChatRepository(
         appContext = appContext,
         database = database,
         crypto = cryptoProvider,
-        transport = messageTransport,
         prefs = preferencesStore,
-    ).apply {
-        attachRealtimeListener(webSocketClient)
-    }
+        firestoreRepo = firestoreRepo,
+        firebaseAuth = firebaseAuth,
+    )
     val peopleRepository = PeopleRepository(
         database = database,
-        transport = messageTransport,
         crypto = cryptoProvider,
+        prefs = preferencesStore,
+        firestoreRepo = firestoreRepo,
+        firebaseAuth = firebaseAuth,
+    )
+    val authRepository = AuthRepository(
+        appContext = appContext,
+        crypto = cryptoProvider,
+        tokenStore = tokenStore,
+        prefs = preferencesStore,
+        database = database,
+        firestoreRepo = firestoreRepo,
+        firebaseAuth = firebaseAuth,
+        onBeforeSignOut = {
+            chatRepository.stopCloudSync()
+            peopleRepository.stopCloudSync()
+        },
     )
     val settingsRepository = SettingsRepository(
         prefs = preferencesStore,
@@ -844,10 +1297,17 @@ class BlikAppContainer(context: Context) {
         @Volatile
         private var instance: BlikAppContainer? = null
 
-        fun get(context: Context): BlikAppContainer {
+        fun init(context: Context, firestoreDatabaseId: String): BlikAppContainer {
             return instance ?: synchronized(this) {
-                instance ?: BlikAppContainer(context).also { instance = it }
+                instance ?: BlikAppContainer(context.applicationContext, firestoreDatabaseId).also {
+                    instance = it
+                }
             }
         }
+
+        fun get(context: Context, firestoreDatabaseId: String): BlikAppContainer =
+            init(context, firestoreDatabaseId)
+
+        fun getOrNull(): BlikAppContainer? = instance
     }
 }
