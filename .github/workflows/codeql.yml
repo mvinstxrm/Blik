@@ -64,6 +64,23 @@ jobs:
         with:
           go-version: "1.23"
           cache-dependency-path: backend/go.mod
+      - name: Ensure google-services.json
+        if: matrix.language == 'java-kotlin'
+        env:
+          GOOGLE_SERVICES_JSON: "${{ secrets.GOOGLE_SERVICES_JSON }}"
+        run: |
+          if [ -s app/google-services.json ]; then
+            echo "Using committed app/google-services.json"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > app/google-services.json
+            fi
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON secret not set; generating CI placeholder app/google-services.json for CodeQL analysis."
+            printf '%s\n' '{"project_info":{"project_number":"100000000000","project_id":"blik-ci-placeholder","storage_bucket":"blik-ci-placeholder.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:100000000000:android:0000000000000000","android_client_info":{"package_name":"app.blik.messenger"}},"oauth_client":[{"client_id":"100000000000-ciplaceholderclientid","client_type":3}],"api_key":[{"current_key":"AIzaSyCiPlaceholderKeyNotForProduction"}]}],"configuration_version":"1"}' > app/google-services.json
+          fi
       - uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}

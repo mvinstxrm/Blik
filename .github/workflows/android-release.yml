@@ -106,6 +106,25 @@ jobs:
             echo "IS_EPHEMERAL_SIGNING=true" >> "$GITHUB_ENV"
           fi
 
+      - name: Ensure google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: "${{ secrets.GOOGLE_SERVICES_JSON }}"
+        run: |
+          if [ -s app/google-services.json ]; then
+            echo "Using committed app/google-services.json"
+            echo "CLEANUP_GOOGLE_SERVICES=false" >> "$GITHUB_ENV"
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > app/google-services.json
+            fi
+            echo "CLEANUP_GOOGLE_SERVICES=true" >> "$GITHUB_ENV"
+          else
+            echo "::error::Missing app/google-services.json and GOOGLE_SERVICES_JSON secret! Add GOOGLE_SERVICES_JSON in Repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
       - name: Build signed universal APK & ABI splits
         env:
           CI: "true"
@@ -193,9 +212,13 @@ jobs:
             release-artifacts/*.aab
             release-artifacts/SHA256SUMS.txt
 
-      - name: Clean up release keystore
+      - name: Clean up release secrets
         if: always()
-        run: rm -f "${{ github.workspace }}/release.jks"
+        run: |
+          rm -f "${{ github.workspace }}/release.jks"
+          if [ "${CLEANUP_GOOGLE_SERVICES}" = "true" ]; then
+            rm -f "${{ github.workspace }}/app/google-services.json"
+          fi
 
       - name: Notify Discord (optional)
         env:
