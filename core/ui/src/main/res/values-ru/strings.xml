@@ -126,7 +126,10 @@
     <string name="auth_google_subtitle">Войдите через Google, чтобы общаться с реальными пользователями по bID на разных устройствах.</string>
     <string name="auth_google_button">Войти через Google</string>
     <string name="auth_google_signing_in">Выполняется вход…</string>
+    <string name="auth_google_cancelled_hint">Вход через Google не завершился (%1$s). Если это Release APK, проверьте, что его SHA-1 добавлен в Firebase Console.</string>
     <string name="auth_checking_account">Синхронизация профиля Blik…</string>
+    <string name="auth_sync_failed">Не удалось загрузить профиль Blik из облака: %1$s</string>
+    <string name="common_retry">Повторить</string>
     <string name="people_friend_requests">Заявки в друзья</string>
     <string name="people_incoming_request">Хочет добавить вас в друзья</string>
     <string name="people_outgoing_request">Заявка отправлена • Ожидание</string>

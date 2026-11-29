@@ -1,6 +1,8 @@
 package app.blik.feature.auth
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
@@ -115,6 +117,14 @@ class AuthViewModel(
         }
     }
 
+    private tailrec fun Context.findActivityContext(): Context {
+        return when (this) {
+            is Activity -> this
+            is ContextWrapper -> baseContext.findActivityContext()
+            else -> this
+        }
+    }
+
     fun attemptAutoSignIn(
         activityContext: Context,
         webClientId: String,
@@ -122,9 +132,10 @@ class AuthViewModel(
     ) {
         if (autoSignInTried || webClientId.isBlank() || firebaseAuth.currentUser != null) return
         autoSignInTried = true
+        val hostContext = activityContext.findActivityContext()
         viewModelScope.launch {
             try {
-                val credentialManager = CredentialManager.create(activityContext)
+                val credentialManager = CredentialManager.create(hostContext)
                 val googleIdOption = GetGoogleIdOption.Builder()
                     .setFilterByAuthorizedAccounts(true)
                     .setServerClientId(webClientId)
@@ -133,14 +144,14 @@ class AuthViewModel(
                 val request = GetCredentialRequest.Builder()
                     .addCredentialOption(googleIdOption)
                     .build()
-                val result = credentialManager.getCredential(activityContext, request)
+                val result = credentialManager.getCredential(hostContext, request)
                 handleGoogleCredentialResult(result.credential, onExistingProfileFound)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: NoCredentialException) {
                 Log.d("Auth", "No authorized credential for silent auto-sign-in")
-            } catch (_: GetCredentialCancellationException) {
-                Log.w("Auth", "Silent auto-sign-in cancelled")
+            } catch (e: GetCredentialCancellationException) {
+                Log.w("Auth", "Silent auto-sign-in cancelled or dismissed: ${e.message}", e)
             } catch (e: GetCredentialException) {
                 Log.d("Auth", "Silent auto-sign-in skipped: ${e.message}")
             } catch (e: Exception) {
@@ -159,27 +170,42 @@ class AuthViewModel(
             _uiState.update { it.copy(authErrorMessage = "Missing Google OAuth client configuration.") }
             return
         }
+        val hostContext = activityContext.findActivityContext()
         _uiState.update { it.copy(isLoading = true, authErrorMessage = null) }
         viewModelScope.launch {
             try {
-                val credentialManager = CredentialManager.create(activityContext)
+                val credentialManager = CredentialManager.create(hostContext)
                 val signInOption = GetSignInWithGoogleOption.Builder(webClientId).build()
                 val request = GetCredentialRequest.Builder()
                     .addCredentialOption(signInOption)
                     .build()
-                val result = credentialManager.getCredential(activityContext, request)
+                val result = credentialManager.getCredential(hostContext, request)
                 handleGoogleCredentialResult(result.credential, onExistingProfileFound)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: GetCredentialCancellationException) {
-                Log.w("Auth", "Google sign-in cancelled by user")
-                _uiState.update { it.copy(isLoading = false) }
-            } catch (e: GetCredentialException) {
-                Log.e("Auth", "Google sign-in credential error", e)
+            } catch (e: GetCredentialCancellationException) {
+                Log.w("Auth", "Google sign-in cancelled or dismissed: ${e.message}", e)
+                val detail = e.message?.takeIf { it.isNotBlank() } ?: "cancelled"
+                val hint = runCatching {
+                    hostContext.getString(app.blik.core.ui.R.string.auth_google_cancelled_hint, detail)
+                }.getOrElse {
+                    "Google Sign-In did not complete ($detail). If using a Release APK, ensure its SHA-1 is added in Firebase Console."
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        authErrorMessage = e.errorMessage?.toString() ?: "Google sign-in failed. Please try again.",
+                        authErrorMessage = hint,
+                    )
+                }
+            } catch (e: GetCredentialException) {
+                Log.e("Auth", "Google sign-in credential error", e)
+                val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
+                    ?: e.message?.takeIf { it.isNotBlank() }
+                    ?: "Google sign-in failed. Please try again."
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        authErrorMessage = detail,
                     )
                 }
             } catch (e: Exception) {
@@ -187,7 +213,7 @@ class AuthViewModel(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        authErrorMessage = e.localizedMessage ?: "Sign-in failed. Please try again.",
+                        authErrorMessage = e.localizedMessage ?: e.toString(),
                     )
                 }
             }
@@ -206,7 +232,7 @@ class AuthViewModel(
             val authResult = firebaseAuth.signInWithCredential(firebaseCred).await()
             val user = authResult.user
             if (user == null) {
-                _uiState.update { it.copy(isLoading = false, authErrorMessage = "Authentication failed.") }
+                _uiState.update { it.copy(isLoading = false, authErrorMessage = "Firebase sign-in returned no user.") }
                 return
             }
 
@@ -215,24 +241,8 @@ class AuthViewModel(
                 email = user.email ?: googleCred.id,
                 photoUrl = user.photoUrl?.toString() ?: googleCred.profilePictureUri?.toString(),
             )
-
-            authRepository.syncOrCheckRemoteProfile(user.uid)
-                .onSuccess { existingProfile ->
-                    _uiState.update { it.copy(isLoading = false, authErrorMessage = null) }
-                    if (existingProfile != null) {
-                        onExistingProfileFound()
-                    } else {
-                        _uiState.update { it.copy(step = OnboardingStep.PROFILE) }
-                    }
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            authErrorMessage = err.localizedMessage ?: "Could not load your Blik profile.",
-                        )
-                    }
-                }
+            _uiState.update { it.copy(isLoading = false, authErrorMessage = null) }
+            onExistingProfileFound()
         } else {
             _uiState.update {
                 it.copy(isLoading = false, authErrorMessage = "Unsupported credential type returned.")

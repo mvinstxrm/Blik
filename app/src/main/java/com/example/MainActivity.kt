@@ -112,6 +112,7 @@ import app.blik.feature.profile.ProfileViewModel
 import app.blik.feature.settings.SettingsScreen
 import app.blik.feature.settings.SettingsViewModel
 import com.example.R as AppR
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 @Serializable object RouteMain
@@ -203,19 +204,69 @@ class MainActivity : AppCompatActivity() {
                         )
                     } else {
                         key(signedInUser.uid) {
-                            var profileReady by remember { mutableStateOf<Boolean?>(null) }
+                            var profileCheckResult by remember { mutableStateOf<Result<Boolean>?>(null) }
+                            var retryNonce by remember { mutableIntStateOf(0) }
+                            val context = androidx.compose.ui.platform.LocalContext.current
+                            val scope = androidx.compose.runtime.rememberCoroutineScope()
 
-                            LaunchedEffect(signedInUser.uid) {
+                            LaunchedEffect(signedInUser.uid, retryNonce) {
+                                profileCheckResult = null
                                 val res = container.authRepository.syncOrCheckRemoteProfile(signedInUser.uid)
-                                profileReady = res.getOrNull() != null
+                                profileCheckResult = res.map { it != null }
                             }
 
-                            when (profileReady) {
-                                null -> {
+                            val currentResult = profileCheckResult
+                            when {
+                                currentResult == null -> {
                                     BrandedLoadingGate(statusText = stringResource(R.string.auth_checking_account))
                                 }
 
-                                false -> {
+                                currentResult.isFailure -> {
+                                    val errText = currentResult.exceptionOrNull()?.localizedMessage ?: "Unknown error"
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center,
+                                    ) {
+                                        BlikLogoMark(
+                                            size = 72.dp,
+                                            containerColor = BlikPalette.TurquoisePrimary,
+                                            letterColor = Color.White,
+                                            showGlow = true,
+                                        )
+                                        Spacer(Modifier.height(16.dp))
+                                        Text(
+                                            text = stringResource(R.string.auth_sync_failed, errText),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = BlikPalette.DangerRed,
+                                        )
+                                        Spacer(Modifier.height(20.dp))
+                                        Button(
+                                            onClick = { retryNonce++ },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = BlikPalette.TurquoisePrimary,
+                                                contentColor = Color.Black,
+                                            ),
+                                        ) {
+                                            Text(stringResource(R.string.common_retry))
+                                        }
+                                        Spacer(Modifier.height(10.dp))
+                                        androidx.compose.material3.TextButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    val cm = androidx.credentials.CredentialManager.create(context)
+                                                    container.authRepository.logout(cm)
+                                                }
+                                            },
+                                        ) {
+                                            Text(stringResource(R.string.profile_logout))
+                                        }
+                                    }
+                                }
+
+                                currentResult.getOrNull() == false -> {
                                     val authVm = remember {
                                         AuthViewModel(
                                             authRepository = container.authRepository,
@@ -226,11 +277,11 @@ class MainActivity : AppCompatActivity() {
                                     OnboardingFlow(
                                         viewModel = authVm,
                                         webClientId = webClientId,
-                                        onAuthenticated = { profileReady = true },
+                                        onAuthenticated = { profileCheckResult = Result.success(true) },
                                     )
                                 }
 
-                                true -> {
+                                else -> {
                                     if (!unlocked) {
                                         BiometricLockGate(
                                             onRequestAuth = { promptBiometric { unlocked = true } },

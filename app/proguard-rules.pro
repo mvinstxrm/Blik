@@ -52,7 +52,10 @@
     @com.google.firebase.firestore.* <fields>;
 }
 -keep class androidx.credentials.** { *; }
+-dontwarn androidx.credentials.**
 -keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class com.google.android.gms.auth.** { *; }
+-keep class com.google.firebase.auth.** { *; }
 
 # Strip debug Logcat in release builds
 -assumenosideeffects class android.util.Log {

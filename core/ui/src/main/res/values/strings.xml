@@ -136,7 +136,10 @@
     <string name="auth_google_subtitle">Sign in with Google to connect with real users by bID across devices.</string>
     <string name="auth_google_button">Continue with Google</string>
     <string name="auth_google_signing_in">Signing in…</string>
+    <string name="auth_google_cancelled_hint">Google Sign-In did not complete (%1$s). If using a Release APK, ensure its signing SHA-1 is added in Firebase Console.</string>
     <string name="auth_checking_account">Syncing your Blik profile…</string>
+    <string name="auth_sync_failed">Could not reach your Blik cloud profile: %1$s</string>
+    <string name="common_retry">Retry</string>
     <string name="people_friend_requests">Friend Requests</string>
     <string name="people_incoming_request">Wants to add you</string>
     <string name="people_outgoing_request">Request sent • Pending</string>

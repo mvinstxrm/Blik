@@ -105,6 +105,12 @@ jobs:
             echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
             echo "IS_EPHEMERAL_SIGNING=true" >> "$GITHUB_ENV"
           fi
+          CERT_INFO="$(keytool -list -v -keystore "$KEYSTORE_TARGET" -alias upload -storepass "${STORE_PASSWORD:-$IN_STORE_PASS}" 2>/dev/null || true)"
+          RELEASE_SHA1="$(printf '%s\n' "$CERT_INFO" | sed -n 's/.*SHA1: *//p' | head -n1)"
+          RELEASE_SHA256="$(printf '%s\n' "$CERT_INFO" | sed -n 's/.*SHA256: *//p' | head -n1)"
+          echo "Signing certificate SHA1: ${RELEASE_SHA1}"
+          echo "RELEASE_SHA1=${RELEASE_SHA1}" >> "$GITHUB_ENV"
+          echo "RELEASE_SHA256=${RELEASE_SHA256}" >> "$GITHUB_ENV"
 
       - name: Ensure google-services.json
         env:
@@ -178,7 +184,12 @@ jobs:
             echo "Signal-grade privacy with Telegram-grade polish."
             if [ "${IS_EPHEMERAL_SIGNING}" = "true" ]; then
               echo ""
-              echo "> Note: Built via manual workflow_dispatch using an ephemeral CI signing key."
+              echo "> Note: Built using an ephemeral CI signing key. For Google Sign-In on Release APK, add this SHA-1 in Firebase Console (or configure ANDROID_KEYSTORE_BASE64):"
+            fi
+            if [ -n "${RELEASE_SHA1}" ]; then
+              echo ""
+              echo "- Signing SHA-1: \`${RELEASE_SHA1}\`"
+              echo "- Signing SHA-256: \`${RELEASE_SHA256}\`"
             fi
             echo ""
             echo "## Install"
