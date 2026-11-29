@@ -3,6 +3,8 @@ package app.blik.feature.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
@@ -22,9 +24,11 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -191,10 +195,11 @@ class AuthViewModel(
                 }.getOrElse {
                     "Google Sign-In did not complete ($detail). If using a Release APK, ensure its SHA-1 is added in Firebase Console."
                 }
+                val diag = readRuntimeAuthDiagnostics(hostContext)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        authErrorMessage = hint,
+                        authErrorMessage = "$hint\n\n$diag",
                     )
                 }
             } catch (e: GetCredentialException) {
@@ -202,10 +207,11 @@ class AuthViewModel(
                 val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
                     ?: e.message?.takeIf { it.isNotBlank() }
                     ?: "Google sign-in failed. Please try again."
+                val diag = readRuntimeAuthDiagnostics(hostContext)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        authErrorMessage = detail,
+                        authErrorMessage = "$detail\n\n$diag",
                     )
                 }
             } catch (e: Exception) {
@@ -218,6 +224,26 @@ class AuthViewModel(
                 }
             }
         }
+    }
+
+    private fun readRuntimeAuthDiagnostics(context: Context): String {
+        val projectId = runCatching { FirebaseApp.getInstance().options.projectId }.getOrNull() ?: "unknown"
+        val sha1 = runCatching {
+            val pm = context.packageManager
+            val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+            } else {
+                @Suppress("DEPRECATION")
+                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                @Suppress("DEPRECATION")
+                info.signatures?.firstOrNull()?.toByteArray()
+            }
+            certBytes?.let { bytes ->
+                MessageDigest.getInstance("SHA-1").digest(bytes).joinToString(":") { "%02X".format(it) }
+            }
+        }.getOrNull() ?: "unknown"
+        return "Project: $projectId\nAPK SHA-1: $sha1"
     }
 
     private suspend fun handleGoogleCredentialResult(
