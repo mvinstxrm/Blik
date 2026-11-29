@@ -90,6 +90,7 @@ jobs:
           KEYSTORE_TARGET="${{ github.workspace }}/release.jks"
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_TARGET"
+            EFFECTIVE_STORE_PASS="$IN_STORE_PASS"
             echo "KEYSTORE_PATH=$KEYSTORE_TARGET" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$IN_STORE_PASS" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$IN_KEY_PASS" >> "$GITHUB_ENV"
@@ -100,12 +101,13 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass android -keypass android \
               -dname "CN=Blik CI, OU=Mobile, O=Blik, L=Almaty, S=Almaty, C=KZ"
+            EFFECTIVE_STORE_PASS="android"
             echo "KEYSTORE_PATH=$KEYSTORE_TARGET" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
             echo "IS_EPHEMERAL_SIGNING=true" >> "$GITHUB_ENV"
           fi
-          CERT_INFO="$(keytool -list -v -keystore "$KEYSTORE_TARGET" -alias upload -storepass "${STORE_PASSWORD:-$IN_STORE_PASS}" 2>/dev/null || true)"
+          CERT_INFO="$(keytool -list -v -keystore "$KEYSTORE_TARGET" -alias upload -storepass "$EFFECTIVE_STORE_PASS" 2>/dev/null || keytool -list -v -keystore "$KEYSTORE_TARGET" -storepass "$EFFECTIVE_STORE_PASS" 2>/dev/null || true)"
           RELEASE_SHA1="$(printf '%s\n' "$CERT_INFO" | sed -n 's/.*SHA1: *//p' | head -n1)"
           RELEASE_SHA256="$(printf '%s\n' "$CERT_INFO" | sed -n 's/.*SHA256: *//p' | head -n1)"
           echo "Signing certificate SHA1: ${RELEASE_SHA1}"
@@ -177,6 +179,14 @@ jobs:
         env:
           VNAME: "${{ steps.version.outputs.version_name }}"
         run: |
+          if [ -z "${RELEASE_SHA1}" ]; then
+            APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -r | head -n 1)"
+            if [ -n "$APKSIGNER" ] && [ -f "release-artifacts/blik-${VNAME}-universal.apk" ]; then
+              APK_CERT="$("$APKSIGNER" verify --print-certs "release-artifacts/blik-${VNAME}-universal.apk" 2>/dev/null || true)"
+              RELEASE_SHA1="$(printf '%s\n' "$APK_CERT" | sed -n 's/.*SHA-1 digest: *//p' | head -n1 | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//')"
+              RELEASE_SHA256="$(printf '%s\n' "$APK_CERT" | sed -n 's/.*SHA-256 digest: *//p' | head -n1 | tr '[:lower:]' '[:upper:]' | sed 's/../&:/g; s/:$//')"
+            fi
+          fi
           PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
           {
             echo "# Blik v${VNAME}"
