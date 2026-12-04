@@ -126,7 +126,7 @@ jobs:
         run: gradle :core:crypto:testDebugUnitTest :app:testDebugUnitTest --no-daemon
       - name: Upload test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unit-test-reports
           path: |
@@ -190,7 +190,7 @@ jobs:
       - name: Assemble Debug APK
         run: gradle :app:assembleDebug --no-daemon
       - name: Upload Debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: blik-debug-apk
           path: app/build/outputs/apk/debug/*.apk
