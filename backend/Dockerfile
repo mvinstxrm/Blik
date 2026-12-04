@@ -9,7 +9,7 @@ COPY . .
 RUN go mod tidy && go mod download && \
     CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/blik-server ./cmd/blik-server
 
-FROM alpine:3.21
+FROM alpine:3.24
 RUN apk add --no-cache ca-certificates tzdata && \
     addgroup -S blik && adduser -S -G blik blik
 
